@@ -98,6 +98,8 @@ impl Overlay {
         let size = self.session.read(cx).editor.text_size();
         let half = super::text::line_height(size) / 2.0;
         self.typing = Some(geometry::Point::new(at.x, at.y - half));
+        let texting = (self.index, window.window_handle(), cx.entity().downgrade());
+        self.session.update(cx, |session, _| session.texting = Some(texting));
         self.text.update(cx, |input, cx| {
             input.set_value("", window, cx);
             input.focus(window, cx);
@@ -110,6 +112,7 @@ impl Overlay {
         let Some(at) = self.typing.take() else {
             return;
         };
+        self.clear_texting(cx);
         let value = self.text.read(cx).value().to_string();
         self.text
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -124,6 +127,8 @@ impl Overlay {
             if session.editor.add_text(at, &value, size, extent) {
                 crate::telemetry::capture_text_added(size);
             }
+            // 只记字数，不记内容（自检核对输入法组字到底落下了什么）。
+            super::log(cx, format!("text add {} chars", value.trim_end().chars().count()));
             cx.notify();
         });
         cx.notify();
@@ -132,11 +137,38 @@ impl Overlay {
     /// Esc：丢掉正在输入的字，不关截图界面。
     fn cancel_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.typing.take().is_some() {
+            self.clear_texting(cx);
             self.text
                 .update(cx, |input, cx| input.set_value("", window, cx));
             self.focus.focus(window, cx);
             cx.notify();
         }
+    }
+
+    fn clear_texting(&self, cx: &mut Context<Self>) {
+        let index = self.index;
+        self.session.update(cx, |session, _| {
+            if session.texting.as_ref().is_some_and(|(ix, ..)| *ix == index) {
+                session.texting = None;
+            }
+        });
+    }
+
+    /// 别的屏正在输入文字时，这块屏上的点击算「点别处」：让那块屏落字，这一下不做别的
+    /// （不清选区和标注，否则那块屏的草稿会留在已经没有选区的遮罩上）。返回是否这样处理了。
+    fn commit_other_screen(&self, cx: &mut Context<Self>) -> bool {
+        let Some((ix, handle, view)) = self.session.read(cx).texting.clone() else {
+            return false;
+        };
+        if ix == self.index {
+            return false;
+        }
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |overlay, cx| overlay.commit_text(window, cx));
+            });
+        });
+        true
     }
 
     /// 工具栏上的复制 / 保存 / 钉图等：先把正在输入的字落下，导出的图里才有它。
@@ -255,6 +287,9 @@ impl Overlay {
         // 正在输入时点别处：落字，这一下不做别的。
         if self.typing.is_some() {
             self.commit_text(window, cx);
+            return;
+        }
+        if self.commit_other_screen(cx) {
             return;
         }
         self.focus.focus(window, cx);
@@ -403,8 +438,13 @@ impl Overlay {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // 在 HEX 颜色框里打字时按键归输入框，但 Esc / ⌘W 照样关掉截图界面。
-        if self.hex.focus_handle(cx).is_focused(window) && !is_close_key(&event.keystroke) {
+        // 在 HEX 颜色框里打字时按键归输入框，但 Esc / ⌘W 照样关掉截图界面，⌘S 照样保存
+        // （正在输入的文字先落下，见下）。
+        let save = event.keystroke.key == "s" && event.keystroke.modifiers.platform;
+        if self.hex.focus_handle(cx).is_focused(window)
+            && !is_close_key(&event.keystroke)
+            && !save
+        {
             return;
         }
         // 正在输入文字：按键归输入框；Esc 只丢掉这段字，⌘W 照样关掉截图界面，

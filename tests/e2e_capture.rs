@@ -641,6 +641,14 @@ fn gui_escape_stops_recording() {
 
 /// 存出来的 PNG 里文字标注默认色（红 #FF453A）像素的外框（像素坐标），没有就是 None。
 fn red_bbox(path: &std::path::Path) -> Option<(usize, usize, usize, usize)> {
+    color_bbox(path, |r, g, b| r > 200 && g < 120 && b < 120)
+}
+
+/// 存出来的 PNG 里满足 `is` 的像素的外框（像素坐标）。
+fn color_bbox(
+    path: &std::path::Path,
+    is: impl Fn(u8, u8, u8) -> bool,
+) -> Option<(usize, usize, usize, usize)> {
     let mut reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(path).unwrap()))
         .read_info()
         .unwrap();
@@ -652,7 +660,7 @@ fn red_bbox(path: &std::path::Path) -> Option<(usize, usize, usize, usize)> {
         for x in 0..info.width as usize {
             let offset = y * info.line_size + x * channels;
             let [r, g, b] = <[u8; 3]>::try_from(&buffer[offset..offset + 3]).unwrap();
-            if r > 200 && g < 120 && b < 120 {
+            if is(r, g, b) {
                 bbox = Some(match bbox {
                     None => (x, y, x, y),
                     Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
@@ -721,4 +729,58 @@ fn gui_text_escape_cancels_typing_and_cmd_s_keeps_unsubmitted_text() {
     let saved = line(&out, "self-test key cmd-s:");
     assert!(saved.contains("toast Saved"), "{saved}");
     assert!(red_bbox(&saved_png(&shots, &out)).is_some(), "没按回车的字也要存进图里：{out}");
+}
+
+#[test]
+#[ignore = "开真实的图形界面（屏幕外、不抢焦点，但菜单栏会短暂出现图标）。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_text_click_on_another_screen_places_the_draft_and_keeps_the_selection() {
+    // 两块屏：在屏 0 框选并打字，再点屏 1。这一下算「点别处」：屏 0 的字落下，选区和标注都还在，
+    // 没有残留的草稿（以前会清掉选区和标注，草稿却留在屏 0 的遮罩上，重新框选后还会冒出来）。
+    let keys = "drag:100,10,400,100 t click:140,45 ~草稿 screen:1 click:50,50 wait:1 screen:0 cmd-s";
+    let h = Helmp::new();
+    let shots = h.root.join("shots");
+    let shots_for_config = shots.display().to_string();
+    let h = capture_env(
+        h.config(move |c| c["screenshot"] = serde_json::json!({ "save_dir": shots_for_config })),
+        "screenshot-capture",
+        keys,
+    )
+    .env("HELMP_CAPTURE_FIXTURE_SCREENS", "2");
+    let out = gui(&h);
+    let typing = line(&out, "self-test key ~草稿:");
+    assert!(typing.contains("overlays=2") && typing.contains("texting=Some(0)"), "{typing}");
+    let after = line(&out, "self-test key wait:1:");
+    assert!(
+        after.contains("selection=Some((100.0, 10.0, 300.0, 90.0))")
+            && after.contains(r#"texts=[("草稿", (140.0, 36.5))]"#)
+            && after.contains("texting=None"),
+        "跨屏点击要落字、保留选区：{after}"
+    );
+    let saved = line(&out, "self-test key cmd-s:");
+    assert!(saved.contains("toast Saved"), "{saved}");
+    assert!(red_bbox(&saved_png(&shots, &out)).is_some(), "{out}");
+}
+
+#[test]
+#[ignore = "开真实的图形界面（屏幕外、不抢焦点，但菜单栏会短暂出现图标）。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_text_cmd_s_from_the_hex_field_places_the_draft_and_saves() {
+    // 打字途中去 HEX 框改成绿色，焦点还在 HEX 框里就按 ⌘S：字要按新颜色落下并保存（以前 ⌘S 被 HEX 框拦下，
+    // 既不落字也不保存）。HEX 框在文字选项条上 (455,83)。
+    let keys = "drag:100,10,400,100 t click:140,45 ~Green click:455,83 cmd-a ~00FF00 cmd-s";
+    let h = Helmp::new();
+    let shots = h.root.join("shots");
+    let shots_for_config = shots.display().to_string();
+    let h = capture_env(
+        h.config(move |c| c["screenshot"] = serde_json::json!({ "save_dir": shots_for_config })),
+        "screenshot-capture",
+        keys,
+    );
+    let out = gui(&h);
+    let saved = line(&out, "self-test key cmd-s:");
+    assert!(saved.contains("toast Saved"), "HEX 框有焦点时 ⌘S 也要保存：{saved}");
+    let png = saved_png(&shots, &out);
+    assert!(
+        color_bbox(&png, |r, g, b| g > 200 && r < 80 && b < 80).is_some(),
+        "存出的图里要有按新颜色（绿）落下的字：{out}"
+    );
 }

@@ -468,6 +468,11 @@ fn self_test(cx: &mut App, window: AnyWindowHandle, launcher: Entity<Launcher>, 
                     );
                     continue;
                 }
+                // `screen:<n>`：之后的输入送到第 n 块屏的截图遮罩（多屏夹具，见 HELMP_CAPTURE_FIXTURE_SCREENS）。
+                if let Some(ix) = token.strip_prefix("screen:").and_then(|s| s.parse().ok()) {
+                    capture::SELF_TEST_SCREEN.store(ix, std::sync::atomic::Ordering::Relaxed);
+                    continue;
+                }
                 if token == "notes-debug" {
                     println!(
                         "self-test key {token}: {}",

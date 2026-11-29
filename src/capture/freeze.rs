@@ -240,20 +240,31 @@ fn from_fixture(fixture: &Path, main: Option<&Screen>, dir: &Path) -> Result<Vec
     let origin = main.map_or((0.0, 0.0), |main| {
         (main.frame.x, main.frame.y + main.frame.h - h)
     });
-    let frame = Rect::new(origin.0, origin.1, w, h);
-    Ok(vec![Frozen {
-        screen: Screen {
-            id: main.map_or(0, |main| main.id),
-            frame,
-            visible: frame,
-            safe_area_top: 0.0,
-            scale,
-            windows: Vec::new(),
-        },
-        image: super::composite::load_image(&image)?,
-        pixels,
-        scale,
-    }])
+    let image = super::composite::load_image(&image)?;
+    // `HELMP_CAPTURE_FIXTURE_SCREENS=2`：同一张图当两块并排的屏（测跨屏点击）。
+    let count: usize = std::env::var("HELMP_CAPTURE_FIXTURE_SCREENS")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1)
+        .max(1);
+    Ok((0..count)
+        .map(|ix| {
+            let frame = Rect::new(origin.0 + w * ix as f64, origin.1, w, h);
+            Frozen {
+                screen: Screen {
+                    id: if ix == 0 { main.map_or(0, |main| main.id) } else { 0 },
+                    frame,
+                    visible: frame,
+                    safe_area_top: 0.0,
+                    scale,
+                    windows: Vec::new(),
+                },
+                image: image.clone(),
+                pixels,
+                scale,
+            }
+        })
+        .collect())
 }
 
 /// 抓图时枚举普通窗口，供鼠标悬停选区使用。

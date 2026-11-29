@@ -160,6 +160,8 @@ pub struct Session {
     pub busy: bool,
     /// 工具栏切在「截图」还是「录屏」（只在截图模式下有用）。
     pub tab: Tab,
+    /// 正在输入文字的那块屏（遮罩窗口和它的视图）。别的屏上的点击要先让它落字（各屏的输入框各自独立）。
+    texting: Option<(usize, AnyWindowHandle, WeakEntity<overlay::Overlay>)>,
 }
 
 impl Session {
@@ -373,6 +375,7 @@ fn open_overlays(mode: Mode, frozen: Vec<Frozen>, cx: &mut App) {
         overlays: Vec::new(),
         busy: false,
         tab: Tab::Shot,
+        texting: None,
     });
     let mut overlays = Vec::new();
     for (ix, screen) in frozen.iter().enumerate() {
@@ -848,13 +851,18 @@ fn set_overlays_visible(visible: bool, cx: &mut App) {
 }
 
 /// 图形自检：此刻该往哪个窗口送按键和鼠标（遮罩 → 识别结果 → 最新的钉图）。
+/// 自检把输入送到第几块屏的遮罩（`screen:<n>` 切换，见 main.rs）。
+pub static SELF_TEST_SCREEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 pub fn self_test_target(cx: &mut App) -> Option<AnyWindowHandle> {
     if let Some(pill) = record::self_test_target(cx) {
         return Some(pill);
     }
     let captures = state(cx);
     if let Some(session) = captures.session.clone() {
-        return session.read(cx).overlays.first().copied();
+        let overlays = &session.read(cx).overlays;
+        let ix = SELF_TEST_SCREEN.load(std::sync::atomic::Ordering::Relaxed);
+        return overlays.get(ix).or(overlays.first()).copied();
     }
     let captures = state(cx);
     captures
@@ -932,9 +940,13 @@ pub fn debug_state(cx: &mut App) -> String {
                 .collect()
         })
         .unwrap_or_default();
+    // 哪块屏上有还没落下的文字草稿。
+    let texting = session
+        .as_ref()
+        .and_then(|session| session.read(cx).texting.as_ref().map(|(ix, ..)| *ix));
     let captures = state(cx);
     format!(
-        "overlays={overlays} selection={selection:?} hover={hover:?} busy={busy} tab={tab:?} recording={recording} texts={texts:?} result={result:?} result_focused={result_focused:?} result_nonactivating={result_nonactivating:?} pins={} pin_sizes={pins:?} log={:?}",
+        "overlays={overlays} selection={selection:?} hover={hover:?} busy={busy} tab={tab:?} recording={recording} texts={texts:?} texting={texting:?} result={result:?} result_focused={result_focused:?} result_nonactivating={result_nonactivating:?} pins={} pin_sizes={pins:?} log={:?}",
         captures.pins.len(),
         captures.log
     )
