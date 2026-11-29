@@ -5,5 +5,8 @@
   <!-- 跳转到 Agent 会话时用 AppleScript 控制终端 App（开了 hardened runtime 必须声明）。 -->
   <key>com.apple.security.automation.apple-events</key>
   <true/>
+  <!-- 区域录屏录麦克风（CARM-138）：hardened runtime 下不声明就拿不到音频输入。 -->
+  <key>com.apple.security.device.audio-input</key>
+  <true/>
 </dict>
 </plist>

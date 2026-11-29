@@ -27,6 +27,8 @@ pub enum Kind {
     Pin,
     /// 「已复制」之类的提示：不接收鼠标，一会儿自己消失。
     Toast,
+    /// 录屏时选区外的红框：不接收鼠标、不抢焦点、没有阴影，Helmp 隐藏时也留着。
+    Frame,
 }
 
 /// 窗口创建后调用一次：去掉标题栏样式、设层级与跨桌面行为、摆到 `frame`（AppKit 全局坐标）。
@@ -43,7 +45,7 @@ pub fn setup(window: &Window, kind: Kind, frame: Rect, offscreen: bool) {
     // 按键却进了前台 App，Esc 关不掉。非激活面板不依赖 App 激活就能成为 key、直接收键（Spotlight 式），
     // 结果窗口是只读的，不需要输入法组字。
     let mut mask = NSWindowStyleMask::Borderless;
-    if matches!(kind, Kind::Pin | Kind::Toast | Kind::Result) {
+    if matches!(kind, Kind::Pin | Kind::Toast | Kind::Result | Kind::Frame) {
         mask |= NSWindowStyleMask::NonactivatingPanel;
     }
     ns_window.setStyleMask(mask);
@@ -66,11 +68,11 @@ pub fn setup(window: &Window, kind: Kind, frame: Rect, offscreen: bool) {
     ns_window.setHidesOnDeactivate(false);
     // 隐藏 Helmp（把焦点还给别的 App）时钉图、提示和识别结果要留在屏幕上：识别结果开着时
     // 唤起再收起启动面板，面板交还前台会隐藏 Helmp，结果窗口不能跟着消失（CARM-539）。
-    ns_window.setCanHide(!matches!(kind, Kind::Pin | Kind::Toast | Kind::Result));
+    ns_window.setCanHide(!matches!(kind, Kind::Pin | Kind::Toast | Kind::Result | Kind::Frame));
     ns_window.setOpaque(false);
     ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
     ns_window.setHasShadow(matches!(kind, Kind::Pin | Kind::Result | Kind::Toast));
-    if kind == Kind::Toast {
+    if matches!(kind, Kind::Toast | Kind::Frame) {
         ns_window.setIgnoresMouseEvents(true);
     }
     let rect = if offscreen {
