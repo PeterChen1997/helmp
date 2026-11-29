@@ -48,7 +48,7 @@ pub struct Request<'a> {
     pub must_exclude_self: bool,
 }
 
-/// 正在录的流。drop 不会停止录制，要调 [`Recorder::stop`]。
+/// 正在录的流。drop 不会停止录制，要调 [`Recorder::request_stop`]。
 pub struct Recorder {
     stream: Retained<AnyObject>,
     _output: Retained<AnyObject>,
@@ -156,10 +156,14 @@ pub async fn start(request: Request<'_>, events: async_channel::Sender<Event>) -
     }
 }
 
+/// 停流的完成信号：系统回调 `stopCapture` 后收到一次（`Some` 是出错）。
+pub type StopDone = async_channel::Receiver<Option<anyhow::Error>>;
+
 impl Recorder {
-    /// 停止录制。mp4 写完时 `events` 收到 [`Event::Finished`]（或 [`Event::WriteFailed`]）。
-    /// 流已经被系统停掉时这里会报错，调用方忽略即可。
-    pub async fn stop(&self) -> Result<()> {
+    /// 同步发出停止请求：返回时 `stopCaptureWithCompletionHandler:` 已经调过了，不依赖之后哪个任务再跑。
+    /// 返回停流完成的信号；mp4 写完时 `events` 收到 [`Event::Finished`]（或 [`Event::WriteFailed`]）。
+    /// 流已经被系统停掉时信号里是错误，调用方记一下即可。
+    pub fn request_stop(&self) -> StopDone {
         let (sender, receiver) = async_channel::bounded(1);
         let done = RcBlock::new(move |error: *mut NSError| {
             // SAFETY: 回调期间 error 有效。
@@ -169,10 +173,7 @@ impl Recorder {
         unsafe {
             let _: () = msg_send![&*self.stream, stopCaptureWithCompletionHandler: &*done];
         }
-        match receiver.recv().await.context("stopCapture 没有回调")? {
-            Some(err) => Err(err),
-            None => Ok(()),
-        }
+        receiver
     }
 }
 
@@ -353,7 +354,8 @@ mod tests {
         ))
         .expect("start");
         std::thread::sleep(std::time::Duration::from_secs(3));
-        futures_lite::future::block_on(recorder.stop()).expect("stop");
+        let stopped = futures_lite::future::block_on(recorder.request_stop().recv()).expect("stop 回调");
+        assert!(stopped.is_none(), "{stopped:?}");
         let event = futures_lite::future::block_on(async {
             futures_lite::future::or(async { rx.recv().await.ok() }, async {
                 async_io_timeout().await;

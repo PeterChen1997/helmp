@@ -473,6 +473,20 @@ fn self_test(cx: &mut App, window: AnyWindowHandle, launcher: Entity<Launcher>, 
                     capture::SELF_TEST_SCREEN.store(ix, std::sync::atomic::Ordering::Relaxed);
                     continue;
                 }
+                // 录制中点停止、排队的任务还没跑就退出（退出钩子同步跑完）。
+                if token == "record-quit" {
+                    let took = cx.update(capture::record::self_test_quit_after_stop);
+                    println!(
+                        "self-test key {token}: quit_ms={took} capture={}",
+                        cx.update(capture::debug_state)
+                    );
+                    continue;
+                }
+                // 只看截图 / 录屏此刻的状态（录制收尾后浮条没了，普通按键不再报它）。
+                if token == "capture-debug" {
+                    println!("self-test key {token}: capture={}", cx.update(capture::debug_state));
+                    continue;
+                }
                 if token == "notes-debug" {
                     println!(
                         "self-test key {token}: {}",

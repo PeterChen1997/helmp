@@ -12,8 +12,14 @@
 //! 声音：系统声音、麦克风两个开关记在配置里（截图工具栏、框选提示条、设置都改它）。
 //! 麦克风没授权时这一次只录画面（加系统声音），并提示去系统设置打开。
 //!
+//! 写文件：先写到截图目录下本次独占的隐藏临时目录，写完再原子、不覆盖地移到最终文件名；失败只删这个临时目录。
+//!
+//! 开始阶段（等麦克风授权、等系统开流）也收停止事件，开流有时限；放弃后才到的开流结果由开流任务自己停掉清理。
+//! 停止时停流请求在同一轮同步发出，停流回调和总时限归同一个有界任务，超时就收尾并释放 Recorder。
+//!
 //! 测试接缝：截图夹具（`HELMP_CAPTURE_FIXTURE`）下不真的录，开始 / 停止都立即成功，
-//! 停止时写一个占位文件，好让自检走完「存好 → 提示」的整条路。
+//! 停止时写一个占位文件，好让自检走完「存好 → 提示」的整条路；`HELMP_RECORD_FAKE=hang-start` / `hang-stop`
+//! 模拟系统的开流 / 停流回调一直不来。
 
 mod mic;
 mod native;
@@ -41,6 +47,8 @@ const PILL_SIZE: (f64, f64) = (236.0, 36.0);
 const PILL_GAP: f64 = 10.0;
 /// 从请求停止起，等系统停流并写完 mp4 最多多久；超时按失败收尾（文件留着，但不当作存好了）。
 const FINISH_TIMEOUT: Duration = Duration::from_secs(8);
+/// 开流最多等多久（取可共享内容 + startCapture 回调）：超时按失败收尾，界面不会一直显示忙。
+const START_TIMEOUT: Duration = Duration::from_secs(15);
 /// 退出 Helmp 时等录屏写完最多多久（同样从发出停止算起，含停流回调）。
 const QUIT_TIMEOUT: Duration = Duration::from_secs(3);
 const RED: u32 = 0xFF3B30;
@@ -146,33 +154,240 @@ impl Target {
 enum Backend {
     Real(Rc<sck::Recorder>),
     /// 测试夹具：不真的录。
-    Fake,
+    Fake(Fake),
+}
+
+impl Backend {
+    /// 同步发出停止请求（返回时请求已经发给系统），返回停流完成的信号。
+    fn request_stop(&self) -> sck::StopDone {
+        match self {
+            Backend::Real(recorder) => recorder.request_stop(),
+            Backend::Fake(fake) => fake.request_stop(),
+        }
+    }
+}
+
+/// 夹具里的录制：停止时写一个占位文件，和真录一样把「写完」投进事件 channel。
+/// `HELMP_RECORD_FAKE=hang-start` / `hang-stop` 模拟系统的开流 / 停流回调一直不来。
+struct Fake {
+    file: PathBuf,
+    events: async_channel::Sender<sck::Event>,
+    done: (async_channel::Sender<Option<anyhow::Error>>, sck::StopDone),
+    hang_stop: bool,
+}
+
+impl Fake {
+    fn request_stop(&self) -> sck::StopDone {
+        if !self.hang_stop {
+            let event = match std::fs::write(&self.file, b"helmp fake recording") {
+                Ok(()) => sck::Event::Finished,
+                Err(err) => sck::Event::WriteFailed(format!("{}: {err}", self.file.display())),
+            };
+            let _ = self.done.0.try_send(None);
+            let _ = self.events.try_send(event);
+        }
+        self.done.1.clone()
+    }
+}
+
+/// 本次录制写到哪：截图目录下一个本次独占的隐藏目录（`create_dir` 原子建出，建成了就只有这次在用），
+/// 录完再原子、不覆盖地移到最终文件名（[`Output::publish`]）。失败只删这个目录，碰不到别人的文件。
+struct Output {
+    dir: PathBuf,
+    file: PathBuf,
+    save_dir: PathBuf,
+    name: String,
+}
+
+impl Output {
+    fn create(save_dir: &Path, name: String, id: u64) -> Result<Self> {
+        std::fs::create_dir_all(save_dir)
+            .with_context(|| trf!("创建 {}", "Couldn't create {}", save_dir.display()))?;
+        let mut n = 0u32;
+        loop {
+            let dir = save_dir.join(format!(".helmp-recording-{}-{id}-{n}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => {
+                    return Ok(Self {
+                        file: dir.join("recording.mp4"),
+                        dir,
+                        save_dir: save_dir.to_path_buf(),
+                        name,
+                    });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && n < 1000 => n += 1,
+                Err(err) => {
+                    return Err(err)
+                        .with_context(|| trf!("创建 {}", "Couldn't create {}", dir.display()));
+                }
+            }
+        }
+    }
+
+    /// 移到最终文件名：已经有同名文件（同一秒连录两次、别的程序刚好写了同名文件）就用「 2」「 3」……，
+    /// 绝不覆盖。成功后删掉临时目录，返回最终路径；失败时文件留在临时目录里，错误里写着在哪。
+    fn publish(&self) -> Result<PathBuf> {
+        let (stem, ext) = self.name.rsplit_once('.').unwrap_or((&self.name, ""));
+        for n in 1..1000 {
+            let name = if n == 1 {
+                self.name.clone()
+            } else {
+                format!("{stem} {n}.{ext}")
+            };
+            let to = self.save_dir.join(name);
+            match rename_exclusive(&self.file, &to) {
+                Ok(()) => {
+                    self.discard();
+                    return Ok(to);
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => {
+                    return Err(err).with_context(|| {
+                        trf!(
+                            "把 {} 移到 {}",
+                            "Couldn't move {} to {}",
+                            self.file.display(),
+                            to.display()
+                        )
+                    });
+                }
+            }
+        }
+        anyhow::bail!(trf!(
+            "截图目录里同名文件太多，录屏留在 {}",
+            "Too many files with the same name; the recording is at {}",
+            self.file.display()
+        ))
+    }
+
+    /// 删掉这次录制自己的临时目录（只有这次写过它）。
+    fn discard(&self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+/// 原子改名；目标已经存在就报 `AlreadyExists`，不覆盖（`renamex_np` + `RENAME_EXCL`）。
+fn rename_exclusive(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let from = std::ffi::CString::new(from.as_os_str().as_bytes())?;
+    let to = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+    // SAFETY: 两个都是以 NUL 结尾、在调用期间有效的路径。
+    if unsafe { libc::renamex_np(from.as_ptr(), to.as_ptr(), libc::RENAME_EXCL) } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
+/// 开流结果的交接：开始流程等它；开始流程已经放弃（被停止、超时）后才到的结果原样交回，由送的一方清理
+/// （停流、删文件），不会留下一条没人管的流。都在主线程上，不会两边同时动。
+struct Handoff<T> {
+    abandoned: std::cell::Cell<bool>,
+    ready: (async_channel::Sender<T>, async_channel::Receiver<T>),
+}
+
+impl<T> Handoff<T> {
+    fn new() -> Rc<Self> {
+        Rc::new(Self {
+            abandoned: std::cell::Cell::new(false),
+            ready: async_channel::bounded(1),
+        })
+    }
+
+    /// 结果到了。等的一方已经放弃时交回给调用方清理。
+    fn deliver(&self, value: T) -> Option<T> {
+        if self.abandoned.get() {
+            return Some(value);
+        }
+        self.ready.0.try_send(value).err().map(|err| err.into_inner())
+    }
+
+    /// 等结果。
+    async fn wait(&self) -> T {
+        match self.ready.1.recv().await {
+            Ok(value) => value,
+            // 发送端在自己身上，不会关；真关了就当一直没来（由时限收尾）。
+            Err(_) => std::future::pending().await,
+        }
+    }
+
+    /// 不等了。已经送到但还没取走的结果交回给调用方清理。
+    fn abandon(&self) -> Option<T> {
+        self.abandoned.set(true);
+        self.ready.1.try_recv().ok()
+    }
+}
+
+/// 开始阶段在等的事（麦克风授权、开流）的结局。
+#[derive(Debug, PartialEq, Eq)]
+enum Begin<T> {
+    Ready(T),
+    /// 等的时候要求停止了（Esc、快捷键、浮条、菜单栏）。
+    Stopped(StopBy),
+    TimedOut,
+}
+
+/// 等 `ready`，同时收停止事件、看时限：哪个先到算哪个（同时到时结果优先，留在 channel 里的停止由录制中的
+/// [`watch`] 接着处理）。
+async fn race_start<T>(
+    ready: impl Future<Output = T>,
+    stop: &async_channel::Receiver<StopBy>,
+    deadline: impl Future<Output = ()>,
+) -> Begin<T> {
+    use futures_lite::future::or;
+    let stopped = async {
+        match stop.recv().await {
+            Ok(by) => Begin::Stopped(by),
+            Err(_) => std::future::pending().await,
+        }
+    };
+    let ready = async { Begin::Ready(ready.await) };
+    let timed_out = async {
+        deadline.await;
+        Begin::TimedOut
+    };
+    or(or(ready, stopped), timed_out).await
+}
+
+/// `work` 最多跑到 `deadline`：超时就连同它持有的东西一起丢掉，返回 `None`。
+async fn within<F: Future>(work: F, deadline: impl Future<Output = ()>) -> Option<F::Output> {
+    futures_lite::future::or(async { Some(work.await) }, async {
+        deadline.await;
+        None
+    })
+    .await
 }
 
 struct Active {
     id: u64,
     target: Target,
     entry: Entry,
-    path: PathBuf,
+    output: Output,
     started: Instant,
     backend: Backend,
     frame: AnyWindowHandle,
     pill: (AnyWindowHandle, Entity<Pill>),
     status: Option<native::StatusItem>,
     _esc: Option<native::EscMonitor>,
-    /// 已经在停（等 mp4 写完）：重复的停止忽略。
+    /// 已经在停（停流请求已经发给系统，等 mp4 写完）：重复的停止忽略。
     stopping: Option<StopBy>,
-    /// 退出时同步等写完用。
+    /// 写完 / 出错的事件：录制中由 [`watch`] 收，退出时 [`stop_for_quit`] 同步收。
     events: async_channel::Receiver<sck::Event>,
+}
+
+/// 正在开始（等麦克风授权、等系统开流）。
+struct Starting {
+    id: u64,
+    /// 开始流程在收的停止事件（Esc 监听、浮条、菜单栏、快捷键都投到这里）。
+    stop: async_channel::Sender<StopBy>,
+    /// 浮条摆出来以后（自检往这里送按键）。
+    pill: Option<(AnyWindowHandle, Entity<Pill>)>,
 }
 
 #[derive(Default)]
 struct Recording {
     active: Option<Active>,
-    /// 正在开始（等权限、等系统开流）：这期间的再次开始忽略。
-    starting: bool,
-    /// 开始期间就要求停止了（再按快捷键）：开流一完成立即停。
-    pending_stop: Option<StopBy>,
+    starting: Option<Starting>,
     next_id: u64,
 }
 
@@ -188,7 +403,7 @@ fn state(cx: &mut App) -> &mut Recording {
 /// 正在录（或正在开始 / 停止）。
 pub fn busy(cx: &mut App) -> bool {
     let recording = state(cx);
-    recording.starting || recording.active.is_some()
+    recording.starting.is_some() || recording.active.is_some()
 }
 
 /// 「12:05」「1:02:03」。
@@ -234,59 +449,64 @@ fn file_name() -> String {
     trf!("Helmp 录屏 {ts}.mp4", "Helmp Recording {ts}.mp4")
 }
 
-fn output_path() -> Result<PathBuf> {
+fn output(id: u64) -> Result<Output> {
     let dir = screenshot::save_dir(crate::config::get().screenshot.save_dir.as_deref())?;
-    std::fs::create_dir_all(&dir)
-        .with_context(|| trf!("创建 {}", "Couldn't create {}", dir.display()))?;
-    Ok(unused_path(&dir, &file_name()))
-}
-
-/// `dir/name`；已经有同名文件（同一秒连录两次、时钟回拨）就加「 2」「 3」……
-/// 选出来的路径此刻不存在，之后在这里出现的文件都是这次录制写的，失败时才能放心删。
-fn unused_path(dir: &Path, name: &str) -> PathBuf {
-    let path = dir.join(name);
-    if !path.exists() {
-        return path;
-    }
-    let (stem, ext) = name.rsplit_once('.').unwrap_or((name, ""));
-    (2..)
-        .map(|n| dir.join(format!("{stem} {n}.{ext}")))
-        .find(|path| !path.exists())
-        .unwrap_or(path)
+    Output::create(&dir, file_name(), id)
 }
 
 /// 开始录 `target`。已经在录时忽略。
 pub fn start(target: Target, entry: Entry, cx: &mut App) {
-    let recording = state(cx);
-    if recording.starting || recording.active.is_some() {
+    if busy(cx) {
         crate::trace::log("record: start ignored, already recording");
         return;
     }
-    recording.starting = true;
-    recording.pending_stop = None;
+    let recording = state(cx);
     recording.next_id += 1;
     let id = recording.next_id;
-    let path = match output_path() {
-        Ok(path) => path,
+    let output = match output(id) {
+        Ok(output) => output,
         Err(err) => {
-            let recording = state(cx);
-            recording.starting = false;
-            recording.pending_stop = None;
-            start_failed(err, None, cx);
+            start_failed(err, cx);
             return;
         }
     };
     let fake = super::fixture().is_some();
+    let fake_mode = if fake {
+        std::env::var("HELMP_RECORD_FAKE").unwrap_or_default()
+    } else {
+        String::new()
+    };
     let wanted = audio();
+    // 停止事件从这一刻就收：开流完成前按 Esc、快捷键、浮条、菜单栏都不会丢，开始流程会放弃这次开流。
+    let (stop_tx, stop_rx) = async_channel::unbounded::<StopBy>();
+    // 自检在屏幕外跑：不监听真实键盘。
+    let esc = (!offscreen()).then(|| native::EscMonitor::new(stop_tx.clone()));
+    state(cx).starting = Some(Starting {
+        id,
+        stop: stop_tx.clone(),
+        pill: None,
+    });
     cx.spawn(async move |cx: &mut AsyncApp| {
         let _awake = cx.background_executor().prevent_app_nap("开始录屏");
-        // 麦克风：没问过就现在问；拒绝了就这一次不录麦克风，开录后提示去哪里打开。
+        // 麦克风：没问过就现在问（等用户回答，不设时限，但能被停止）；拒绝了就这一次不录麦克风，开录后提示去哪里打开。
         let mut audio = wanted;
         let mut mic_denied = false;
         if audio.microphone && !fake {
             let granted = match mic::access() {
                 mic::Access::Granted => true,
-                mic::Access::NotDetermined => mic::request().await,
+                mic::Access::NotDetermined => {
+                    match race_start(mic::request(), &stop_rx, std::future::pending()).await {
+                        Begin::Ready(granted) => granted,
+                        Begin::Stopped(by) => {
+                            cx.update(|cx| {
+                                end_start(id, None, &output, cx);
+                                log(cx, format!("record cancelled {} while starting", by.name()));
+                            });
+                            return;
+                        }
+                        Begin::TimedOut => false,
+                    }
+                }
                 mic::Access::Denied => false,
             };
             if !granted {
@@ -295,63 +515,108 @@ pub fn start(target: Target, entry: Entry, cx: &mut App) {
             }
         }
         // 先摆好红框和浮条：开流时 Helmp 有窗口在屏幕上，才排除得掉。
-        let (stop_tx, stop_rx) = async_channel::unbounded::<StopBy>();
         let windows = cx.update(|cx| open_windows(&target, audio, stop_tx.clone(), cx));
-        let (frame, pill) = match windows {
+        let windows = match windows {
             Ok(windows) => windows,
             Err(err) => {
                 cx.update(|cx| {
-                    let recording = state(cx);
-                    recording.starting = false;
-                    recording.pending_stop = None;
-                    start_failed(err, None, cx);
+                    end_start(id, None, &output, cx);
+                    start_failed(err, cx);
                 });
                 return;
             }
         };
-        let (events_tx, events_rx) = async_channel::unbounded::<sck::Event>();
-        let backend = if fake {
-            Ok(Backend::Fake)
-        } else {
-            let request = sck::Request {
-                display: target.display,
-                rect: target.rect,
-                scale: target.scale,
-                system_audio: audio.system,
-                microphone: audio.microphone,
-                path: &path,
-                must_exclude_self: true,
-            };
-            sck::start(request, events_tx.clone())
-                .await
-                .map(|recorder| Backend::Real(Rc::new(recorder)))
-        };
         cx.update(|cx| {
-            let recording = state(cx);
-            recording.starting = false;
-            let pending_stop = recording.pending_stop.take();
-            let backend = match backend {
-                Ok(backend) => backend,
-                Err(err) => {
-                    remove(frame, cx);
-                    remove(pill.0, cx);
-                    start_failed(err, Some(&path), cx);
+            if let Some(starting) = state(cx).starting.as_mut().filter(|s| s.id == id) {
+                starting.pill = Some(windows.1.clone());
+            }
+        });
+        let (events_tx, events_rx) = async_channel::unbounded::<sck::Event>();
+        // 开流单独跑：开始流程放弃后（停止、超时）它才返回的话，由它自己把流停掉、把文件删掉。
+        let handoff = Handoff::<Result<Backend>>::new();
+        {
+            let handoff = handoff.clone();
+            let file = output.file.clone();
+            let dir = output.dir.clone();
+            let target = target;
+            cx.spawn(async move |cx: &mut AsyncApp| {
+                let backend = if fake {
+                    if fake_mode == "hang-start" {
+                        std::future::pending::<()>().await;
+                    }
+                    Ok(Backend::Fake(Fake {
+                        file,
+                        events: events_tx,
+                        done: async_channel::bounded(1),
+                        hang_stop: fake_mode == "hang-stop",
+                    }))
+                } else {
+                    let request = sck::Request {
+                        display: target.display,
+                        rect: target.rect,
+                        scale: target.scale,
+                        system_audio: audio.system,
+                        microphone: audio.microphone,
+                        path: &file,
+                        must_exclude_self: true,
+                    };
+                    sck::start(request, events_tx)
+                        .await
+                        .map(|recorder| Backend::Real(Rc::new(recorder)))
+                };
+                if let Some(late) = handoff.deliver(backend) {
+                    discard_late(late, dir, cx).await;
+                }
+            })
+            .detach();
+        }
+        let deadline = cx.background_executor().timer(START_TIMEOUT);
+        let begin = race_start(handoff.wait(), &stop_rx, deadline).await;
+        cx.update(|cx| {
+            let (frame, pill) = windows;
+            let backend = match begin {
+                Begin::Ready(Ok(backend)) => backend,
+                Begin::Ready(Err(err)) => {
+                    end_start(id, Some((frame, pill.0)), &output, cx);
+                    start_failed(err, cx);
+                    return;
+                }
+                other => {
+                    // 放弃这次开流：已经送到的结果现在清理，之后才到的由开流任务自己清理。
+                    if let Some(late) = handoff.abandon() {
+                        let dir = output.dir.clone();
+                        cx.spawn(async move |cx: &mut AsyncApp| discard_late(late, dir, cx).await)
+                            .detach();
+                    }
+                    end_start(id, Some((frame, pill.0)), &output, cx);
+                    match other {
+                        Begin::Stopped(by) => {
+                            log(cx, format!("record cancelled {} while starting", by.name()));
+                        }
+                        _ => start_failed(
+                            anyhow::anyhow!(trf!(
+                                "系统 {} 秒内没有开始录制",
+                                "The system didn't start recording within {} s",
+                                START_TIMEOUT.as_secs()
+                            )),
+                            cx,
+                        ),
+                    }
                     return;
                 }
             };
-            let offscreen = offscreen();
             let active = Active {
                 id,
                 target,
                 entry,
-                path,
+                output,
                 started: Instant::now(),
                 backend,
                 frame,
                 pill,
-                // 自检在屏幕外跑：不往真实菜单栏上加东西，也不监听真实键盘。
-                status: (!offscreen).then(|| native::StatusItem::new(stop_tx.clone())).flatten(),
-                _esc: (!offscreen).then(|| native::EscMonitor::new(stop_tx.clone())),
+                // 自检在屏幕外跑：不往真实菜单栏上加东西。
+                status: (!offscreen()).then(|| native::StatusItem::new(stop_tx.clone())).flatten(),
+                _esc: esc,
                 stopping: None,
                 events: events_rx.clone(),
             };
@@ -365,27 +630,50 @@ pub fn start(target: Target, entry: Entry, cx: &mut App) {
                 ),
             );
             crate::telemetry::recording_start(entry.name(), audio.system, audio.microphone);
-            state(cx).active = Some(active);
+            let recording = state(cx);
+            recording.starting = None;
+            recording.active = Some(active);
             if mic_denied {
                 mic_denied_toast(&target, cx);
             }
             watch(id, stop_rx, events_rx, cx);
-            if let Some(by) = pending_stop {
-                log(cx, format!("record pending stop {}", by.name()));
-                stop(by, cx);
-            }
         });
-        drop(events_tx);
     })
     .detach();
 }
 
-/// 开录前出错：说出来（面板里）并上报；这次建出的文件删掉（路径是开录前选的空位，见 [`unused_path`]，
-/// 那里的文件只会是这次写的）。
-fn start_failed(err: anyhow::Error, path: Option<&Path>, cx: &mut App) {
-    if let Some(path) = path.filter(|path| path.exists()) {
-        let _ = std::fs::remove_file(path);
+/// 开始阶段结束但没开成：撤下已摆的窗口，删掉这次的临时目录，不再算「正在开始」。
+fn end_start(
+    id: u64,
+    windows: Option<(AnyWindowHandle, AnyWindowHandle)>,
+    output: &Output,
+    cx: &mut App,
+) {
+    if let Some((frame, pill)) = windows {
+        remove(frame, cx);
+        remove(pill, cx);
     }
+    output.discard();
+    let recording = state(cx);
+    if recording.starting.as_ref().is_some_and(|s| s.id == id) {
+        recording.starting = None;
+    }
+}
+
+/// 开始流程放弃后才开成的流：停掉（同样有时限），删掉它写的临时目录。
+async fn discard_late(late: Result<Backend>, dir: PathBuf, cx: &mut AsyncApp) {
+    if let Ok(backend) = late {
+        crate::trace::log("record: 开流结果迟到，停掉丢弃");
+        let done = backend.request_stop();
+        let deadline = cx.background_executor().timer(FINISH_TIMEOUT);
+        let _ = within(done.recv(), deadline).await;
+        drop(backend);
+    }
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// 开录前出错：说出来（面板里）并上报。
+fn start_failed(err: anyhow::Error, cx: &mut App) {
     super::fail_at(
         "recording.start",
         err.context(tr("开始录屏失败", "Couldn't start recording")),
@@ -410,6 +698,7 @@ fn watch(
     })
     .detach();
     cx.spawn(async move |cx: &mut AsyncApp| {
+        // 录制收尾后 Recorder（连同代理里的发送端）释放，channel 关掉，这里随之退出；迟到的事件不再处理。
         while let Ok(event) = events.recv().await {
             if !cx.update(|cx| is_current(id, cx)) {
                 break;
@@ -450,74 +739,63 @@ fn is_current(id: u64, cx: &mut App) -> bool {
     state(cx).active.as_ref().is_some_and(|active| active.id == id)
 }
 
-/// 停止录制（停止按钮、快捷键、Esc、菜单栏）。mp4 写完后由 [`on_event`] 收尾。
+/// 停止录制（停止按钮、快捷键、Esc、菜单栏、退出）。mp4 写完后由 [`on_event`] 收尾。
 pub fn stop(by: StopBy, cx: &mut App) {
     let recording = state(cx);
+    if let Some(starting) = &recording.starting {
+        // 还在开始：交给开始流程，它会放弃这次开流（见 [`start`]）。
+        let _ = starting.stop.try_send(by);
+        log(cx, format!("record stop {} while starting", by.name()));
+        return;
+    }
     let Some(active) = recording.active.as_mut() else {
-        // 还在开始（等麦克风授权、等系统开流）：记下来，开流一完成就停，不能丢。
-        if recording.starting {
-            recording.pending_stop.get_or_insert(by);
-            log(cx, format!("record stop {} while starting", by.name()));
-        }
         return;
     };
     if active.stopping.is_some() {
         return;
     }
     active.stopping = Some(by);
+    // 和设置 stopping 在同一轮里把停流请求发给系统：之后谁看到 stopping（比如退出钩子），请求都已经发出去了。
+    let done = active.backend.request_stop();
     let id = active.id;
-    log(cx, format!("record stop {}", by.name()));
-    let Some(active) = state(cx).active.as_ref() else {
-        return;
-    };
     let pill = active.pill.1.clone();
-    let path = active.path.clone();
-    let recorder = match &active.backend {
-        Backend::Real(recorder) => Some(recorder.clone()),
-        Backend::Fake => None,
-    };
+    log(cx, format!("record stop {}", by.name()));
     pill.update(cx, |pill, cx| {
         pill.stopping = true;
         cx.notify();
     });
-    match recorder {
-        None => {
-            // 夹具：写一个占位文件，当作系统写完了。
-            let written = std::fs::write(&path, b"helmp fake recording")
-                .with_context(|| trf!("写入 {}", "Couldn't write {}", path.display()));
-            cx.defer(move |cx| {
-                if is_current(id, cx) {
-                    finish(written, false, cx);
-                }
-            });
+    // 停流回调和总时限归这一个任务：它只拿着停流信号，不持有 Recorder；时限一到就结束，Active（Recorder、流、代理）
+    // 由 finish 释放。之后才到的回调、事件没人接，直接丢掉。只有收到写完（Finished）才算存好：
+    // 超时的文件可能没封尾、打不开，按失败报出来，文件留给用户自己看。
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let asked = Instant::now();
+        let deadline = cx.background_executor().timer(FINISH_TIMEOUT);
+        match within(done.recv(), deadline).await {
+            Some(Ok(Some(err))) => {
+                // 流已经被系统停掉（随后会收到写完 / 出错）时也会到这里：只记下来。
+                crate::trace::log(format!("record: stopCapture: {err:#}"));
+            }
+            Some(_) => {}
+            None => crate::trace::log("record: stopCapture 回调超时"),
         }
-        Some(recorder) => {
-            cx.spawn(async move |_: &mut AsyncApp| {
-                if let Err(err) = recorder.stop().await {
-                    // 流已经被系统停掉（随后会收到写完 / 出错）时也会到这里：只记下来。
-                    crate::trace::log(format!("record: stopCapture: {err:#}"));
-                }
-            })
-            .detach();
-            // 总时限从请求停止时算起，停流回调迟到或不来也照样收尾。只有收到写完（Finished）才算存好：
-            // 超时的文件可能没封尾、打不开，按失败报出来，文件留给用户自己看。
-            cx.spawn(async move |cx: &mut AsyncApp| {
-                cx.background_executor().timer(FINISH_TIMEOUT).await;
-                cx.update(|cx| {
-                    if is_current(id, cx) {
-                        let err = anyhow::anyhow!(trf!(
-                            "停止录屏后 {} 秒仍没有写完，文件可能打不开：{}",
-                            "The recording didn't finish {} s after stopping and may not play: {}",
-                            FINISH_TIMEOUT.as_secs(),
-                            path.display()
-                        ));
-                        finish(Err(err), true, cx);
-                    }
-                });
-            })
-            .detach();
-        }
-    }
+        cx.background_executor()
+            .timer(FINISH_TIMEOUT.saturating_sub(asked.elapsed()))
+            .await;
+        cx.update(|cx| {
+            if is_current(id, cx) {
+                finish(Err(finish_timeout()), true, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+fn finish_timeout() -> anyhow::Error {
+    anyhow::anyhow!(trf!(
+        "停止录屏后 {} 秒仍没有写完，文件可能打不开",
+        "The recording didn't finish {} s after stopping and may not play",
+        FINISH_TIMEOUT.as_secs()
+    ))
 }
 
 fn non_empty(path: &Path) -> bool {
@@ -539,9 +817,10 @@ fn on_event(event: sck::Event, cx: &mut App) {
     }
 }
 
-/// 收尾：撤下红框、浮条、菜单栏计时，记埋点；存好了弹提示，没存好大声说出来。
-/// `keep_file`：失败时文件留着（写完回调超时的半截文件，可能还能抢救），否则删掉这次写的文件。
-fn finish(written: Result<()>, keep_file: bool, cx: &mut App) {
+/// 收尾：撤下红框、浮条、菜单栏计时，释放 Recorder，记埋点；存好了移到最终文件名、弹提示，没存好大声说出来。
+/// `keep_partial`：失败时有内容的文件也移到最终文件名留着（写完回调超时的半截文件，可能还能抢救），
+/// 否则删掉这次的临时目录。
+fn finish(written: Result<()>, keep_partial: bool, cx: &mut App) {
     let Some(active) = state(cx).active.take() else {
         return;
     };
@@ -550,35 +829,45 @@ fn finish(written: Result<()>, keep_file: bool, cx: &mut App) {
     let seconds = active.started.elapsed().as_secs();
     let by = active.stopping.unwrap_or(StopBy::Error);
     crate::telemetry::recording_stop(by.name(), seconds);
-    let path = active.path.clone();
     let placement = active.target.placement();
-    drop(active);
+    let Active { output, .. } = active;
     let written = written.and_then(|()| {
         anyhow::ensure!(
-            non_empty(&path),
-            trf!(
-                "录屏文件没有写出来：{}",
-                "The recording wasn't written: {}",
-                path.display()
-            )
+            non_empty(&output.file),
+            tr("录屏文件没有写出来", "The recording wasn't written")
         );
         Ok(())
     });
-    if let Err(err) = written {
-        if !keep_file || !non_empty(&path) {
-            let _ = std::fs::remove_file(&path);
+    let saved = match written {
+        Ok(()) => output.publish(),
+        Err(err) if keep_partial && non_empty(&output.file) => Err(match output.publish() {
+            Ok(path) => err.context(trf!(
+                "文件留在 {}",
+                "The file is at {}",
+                path.display()
+            )),
+            Err(publish) => err.context(format!("{publish:#}")),
+        }),
+        Err(err) => {
+            output.discard();
+            Err(err)
         }
-        log(cx, format!("record error {err:#}"));
-        super::fail_at(
-            "recording.write",
-            err.context(tr("录屏没有存下来", "The recording wasn't saved")),
-            cx,
-        );
-        return;
+    };
+    match saved {
+        Ok(path) => {
+            log(cx, format!("record saved {}", path.display()));
+            crate::telemetry::recording_save(seconds);
+            saved_toast(&path, placement, cx);
+        }
+        Err(err) => {
+            log(cx, format!("record error {err:#}"));
+            super::fail_at(
+                "recording.write",
+                err.context(tr("录屏没有存下来", "The recording wasn't saved")),
+                cx,
+            );
+        }
     }
-    log(cx, format!("record saved {}", path.display()));
-    crate::telemetry::recording_save(seconds);
-    saved_toast(&path, placement, cx);
 }
 
 fn saved_toast(path: &Path, at: Placement, cx: &mut App) {
@@ -664,49 +953,53 @@ fn mic_denied_toast(target: &Target, cx: &mut App) {
     );
 }
 
-/// 退出 Helmp 时还在录：停下并等 mp4 写完（最多几秒），不留一个打不开的半截文件。
+/// 退出 Helmp 时还在录：停下并等 mp4 写完（最多几秒），存好或把半截文件留下，不丢在临时目录里。
+///
+/// 和普通停止走同一个 [`stop`]（停流请求在那一轮同步发出；已经在停的，请求早就发过了），等的也是同一个信号：
+/// 事件 channel 里的写完 / 写失败。退出时 GPUI 的任务不会再跑，所以这里在主线程上同步收。
 pub fn stop_for_quit(cx: &mut App) {
-    let Some(active) = state(cx).active.as_mut() else {
+    if let Some(starting) = &state(cx).starting {
+        let _ = starting.stop.try_send(StopBy::Quit);
+    }
+    let Some(id) = state(cx).active.as_ref().map(|active| active.id) else {
         return;
     };
-    // 已经在停：停流请求发过了，不再调一次原生 stop，只等写完。
-    let already_stopping = active.stopping.is_some();
-    active.stopping.get_or_insert(StopBy::Quit);
-    let Backend::Real(recorder) = &active.backend else {
+    stop(StopBy::Quit, cx);
+    let Some(events) = state(cx)
+        .active
+        .as_ref()
+        .filter(|active| active.id == id)
+        .map(|active| active.events.clone())
+    else {
         return;
     };
-    let recorder = recorder.clone();
-    let events = active.events.clone();
-    crate::telemetry::recording_stop(
-        StopBy::Quit.name(),
-        active.started.elapsed().as_secs(),
-    );
+    // 系统的回调都在它自己的队列上，主线程这里同步等不会死锁。
     let deadline = Instant::now() + QUIT_TIMEOUT;
-    if !already_stopping {
-        // 系统的回调都在它自己的队列上，主线程这里同步等不会死锁。停流回调本身也受总时限约束：
-        // 另起一个线程到点发信号，两者谁先到就往下走。
-        let (timeout_tx, timeout_rx) = async_channel::bounded::<()>(1);
-        std::thread::spawn(move || {
-            std::thread::sleep(QUIT_TIMEOUT);
-            let _ = timeout_tx.try_send(());
-        });
-        let stopped = futures_lite::future::block_on(futures_lite::future::or(
-            async { Some(recorder.stop().await) },
-            async {
-                let _ = timeout_rx.recv().await;
-                None
-            },
-        ));
-        if stopped.is_none() {
-            crate::trace::log("record: stopCapture 退出时超时");
-        }
-    }
-    while Instant::now() < deadline {
+    let written = loop {
         match events.try_recv() {
-            Ok(sck::Event::Finished | sck::Event::WriteFailed(_)) => break,
-            _ => std::thread::sleep(Duration::from_millis(50)),
+            Ok(sck::Event::Finished) => break Ok(()),
+            Ok(sck::Event::WriteFailed(message)) => break Err(anyhow::anyhow!(message)),
+            Ok(sck::Event::StreamStopped(_)) => {}
+            Err(_) if Instant::now() >= deadline => {
+                crate::trace::log("record: 退出时等写完超时");
+                break Err(anyhow::anyhow!(trf!(
+                    "退出时录屏 {} 秒内没有写完，文件可能打不开",
+                    "The recording didn't finish within {} s of quitting and may not play",
+                    QUIT_TIMEOUT.as_secs()
+                )));
+            }
+            Err(_) => std::thread::sleep(Duration::from_millis(20)),
         }
-    }
+    };
+    finish(written, true, cx);
+}
+
+/// 图形自检：模拟「点了停止、排队的任务还没跑就退出」，返回退出钩子花了多少毫秒。
+pub fn self_test_quit_after_stop(cx: &mut App) -> u128 {
+    let asked = Instant::now();
+    stop(StopBy::Button, cx);
+    stop_for_quit(cx);
+    asked.elapsed().as_millis()
 }
 
 fn remove(handle: AnyWindowHandle, cx: &mut App) {
@@ -913,8 +1206,13 @@ fn open_windows(
 
 /// 图形自检：录制中按键和鼠标送给浮条。
 pub fn self_test_target(cx: &mut App) -> Option<AnyWindowHandle> {
-    let active = state(cx).active.as_ref()?;
-    let (handle, view) = active.pill.clone();
+    let recording = state(cx);
+    let (handle, view) = match (&recording.active, &recording.starting) {
+        (Some(active), _) => active.pill.clone(),
+        // 开始阶段浮条一摆出来就能收 Esc。
+        (None, Some(starting)) => starting.pill.clone()?,
+        (None, None) => return None,
+    };
     // 自检送的按键要落在浮条上（真实使用时浮条不抢焦点，Esc 靠全局监听）。
     let focus = view.read(cx).focus.clone();
     let _ = handle.update(cx, |_, window, cx| focus.focus(window, cx));
@@ -924,7 +1222,7 @@ pub fn self_test_target(cx: &mut App) -> Option<AnyWindowHandle> {
 /// 图形自检：录制状态，一行。
 pub fn debug_state(cx: &mut App) -> String {
     let recording = state(cx);
-    if recording.starting {
+    if recording.starting.is_some() {
         return "starting".into();
     }
     let Some(active) = recording.active.as_ref() else {
@@ -951,22 +1249,118 @@ mod tests {
 
     use super::*;
 
-    #[test]
-    fn output_path_never_lands_on_an_existing_recording() {
-        // 同一秒连录两次时，第二次开录失败会删掉自己的输出文件：路径若和上一段重名，删的就是用户已存好的录屏。
-        let dir = std::env::temp_dir().join(format!("helmp-unused-path-{}", std::process::id()));
+    fn temp_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("helmp-record-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn a_file_appearing_under_the_final_name_mid_recording_is_never_touched() {
+        // 录制期间别的程序（访达、同步工具、另一个实例）在最终文件名写了文件：开流 / 写入失败的清理
+        // 不能删它，存好时也不能覆盖它。
+        let dir = temp_dir("foreign");
         let name = "Helmp Recording 2026-11-29 10.00.00.mp4";
-        assert_eq!(unused_path(&dir, name), dir.join(name));
-        std::fs::write(dir.join(name), b"old").unwrap();
-        let second = unused_path(&dir, name);
-        assert_eq!(second, dir.join("Helmp Recording 2026-11-29 10.00.00 2.mp4"));
-        std::fs::write(&second, b"old").unwrap();
-        assert_eq!(
-            unused_path(&dir, name),
-            dir.join("Helmp Recording 2026-11-29 10.00.00 3.mp4")
-        );
+        let failed = Output::create(&dir, name.into(), 1).unwrap();
+        std::fs::write(dir.join(name), b"someone else").unwrap();
+        std::fs::write(&failed.file, b"half").unwrap();
+        failed.discard();
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"someone else");
+        assert!(!failed.dir.exists(), "失败只删本次的临时目录");
+
+        let saved = Output::create(&dir, name.into(), 2).unwrap();
+        std::fs::write(&saved.file, b"mine").unwrap();
+        let path = saved.publish().unwrap();
+        assert_eq!(path, dir.join("Helmp Recording 2026-11-29 10.00.00 2.mp4"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"mine");
+        assert_eq!(std::fs::read(dir.join(name)).unwrap(), b"someone else");
+        // 截图目录里只剩两个 mp4，没有临时目录残留。
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left.len(), 2, "{left:?}");
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn each_recording_gets_its_own_temp_dir() {
+        // 两段录制（同一 id 重来、同一秒）不共用临时位置，否则一段的清理会删掉另一段。
+        let dir = temp_dir("own");
+        let a = Output::create(&dir, "a.mp4".into(), 7).unwrap();
+        let b = Output::create(&dir, "a.mp4".into(), 7).unwrap();
+        assert_ne!(a.dir, b.dir);
+        std::fs::write(&b.file, b"b").unwrap();
+        a.discard();
+        assert!(b.file.exists());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn after(ms: u64) -> impl Future<Output = ()> {
+        let (tx, rx) = async_channel::bounded::<()>(1);
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(ms));
+            let _ = tx.try_send(());
+        });
+        async move {
+            let _ = rx.recv().await;
+        }
+    }
+
+    #[test]
+    fn stopping_while_the_native_start_hangs_is_not_lost() {
+        // 开流回调还没回来时按 Esc / 快捷键：开始流程立即放弃，不等开流完成。
+        let (stop_tx, stop_rx) = async_channel::unbounded();
+        stop_tx.try_send(StopBy::Esc).unwrap();
+        let begin = futures_lite::future::block_on(race_start(
+            std::future::pending::<()>(),
+            &stop_rx,
+            std::future::pending(),
+        ));
+        assert_eq!(begin, Begin::Stopped(StopBy::Esc));
+    }
+
+    #[test]
+    fn a_native_start_that_never_calls_back_times_out() {
+        // 系统的开流回调一直不来：到时限按失败收尾，不再一直显示忙。
+        let (_stop_tx, stop_rx) = async_channel::unbounded::<StopBy>();
+        let begin = futures_lite::future::block_on(race_start(
+            std::future::pending::<()>(),
+            &stop_rx,
+            after(20),
+        ));
+        assert_eq!(begin, Begin::TimedOut);
+    }
+
+    #[test]
+    fn a_start_result_arriving_after_cancel_goes_back_for_cleanup() {
+        // 已取消的开流迟到成功：结果交回给开流任务停掉、删文件，而不是被丢下变成一条没人管的流。
+        let handoff = Handoff::<&str>::new();
+        assert_eq!(handoff.abandon(), None);
+        assert_eq!(handoff.deliver("late stream"), Some("late stream"));
+        // 结果先到、取消在后（同一轮里两边都就绪）：取消时把已送到的结果交出来清理。
+        let handoff = Handoff::<&str>::new();
+        assert_eq!(handoff.deliver("stream"), None);
+        assert_eq!(handoff.abandon(), Some("stream"));
+        // 正常情况：等的一方拿到结果。
+        let handoff = Handoff::<&str>::new();
+        assert_eq!(handoff.deliver("stream"), None);
+        assert_eq!(futures_lite::future::block_on(handoff.wait()), "stream");
+    }
+
+    #[test]
+    fn a_stop_that_never_calls_back_releases_what_it_holds_at_the_deadline() {
+        // 停流回调一直不来：到时限等待方连同它持有的东西（Recorder、流、代理）一起释放，不无限挂着。
+        let held = Rc::new(());
+        let work = {
+            let held = held.clone();
+            async move {
+                let _held = held;
+                std::future::pending::<()>().await;
+            }
+        };
+        let finished = futures_lite::future::block_on(within(work, after(20)));
+        assert!(finished.is_none());
+        assert_eq!(Rc::strong_count(&held), 1, "超时后旧的资源要放掉");
     }
 
     #[test]

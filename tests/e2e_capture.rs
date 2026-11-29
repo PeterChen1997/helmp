@@ -586,6 +586,7 @@ fn gui_toolbar_record_tab_records_and_stop_button_saves() {
         serde_json::from_slice(&std::fs::read(h.data_file("config.json")).unwrap()).unwrap();
     assert_eq!(config["screenshot"]["record_microphone"], true, "{config}");
     assert_eq!(config["screenshot"]["record_system_audio"], true, "{config}");
+    assert_no_temp_left(&shots);
 }
 
 #[test]
@@ -637,6 +638,99 @@ fn gui_escape_stops_recording() {
     assert!(stopped.contains("record stop esc"), "{stopped}");
     assert!(stopped.contains("recording=none"), "{stopped}");
     assert_eq!(recordings(&shots).len(), 1);
+    assert_no_temp_left(&shots);
+}
+
+/// 截图目录里除了 mp4 什么都没留下（录制用的隐藏临时目录收尾时要删掉）。
+fn assert_no_temp_left(dir: &std::path::Path) {
+    let left: Vec<_> = std::fs::read_dir(dir)
+        .map(|read| {
+            read.map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| !name.ends_with(".mp4"))
+                .collect()
+        })
+        .unwrap_or_default();
+    assert!(left.is_empty(), "临时目录没收掉：{left:?}");
+}
+
+fn record_env(fake: &str, keys: &str) -> (Helmp, std::path::PathBuf) {
+    let h = Helmp::new();
+    let shots = h.root.join("shots");
+    let shots_for_config = shots.display().to_string();
+    let h = capture_env(
+        h.config(move |c| c["screenshot"] = serde_json::json!({ "save_dir": shots_for_config })),
+        "screenshot-record",
+        keys,
+    )
+    .env("HELMP_RECORD_FAKE", fake);
+    (h, shots)
+}
+
+#[test]
+#[ignore = "开屏幕外的真实截图界面。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_escape_while_the_native_start_hangs_cancels_it() {
+    // 系统开流回调一直不来时按 Esc：这次停止不能丢（以前 Esc 监听要等开流完成才建），立即放弃开流、撤下窗口，
+    // 不留文件。
+    let keys = "drag:100,10,400,100 wait:1 escape wait:1 capture-debug";
+    let (h, shots) = record_env("hang-start", keys);
+    let out = gui(&h);
+    let starting = line(&out, "self-test key wait:1: capture=");
+    assert!(starting.contains("recording=starting"), "{starting}");
+    let after = line(&out, "self-test key capture-debug:");
+    assert!(after.contains("record cancelled esc while starting"), "{after}");
+    assert!(after.contains("recording=none"), "{after}");
+    assert!(recordings(&shots).is_empty());
+    assert_no_temp_left(&shots);
+}
+
+#[test]
+#[ignore = "开屏幕外的真实截图界面。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_native_start_that_never_calls_back_times_out() {
+    // 开流回调一直不来：15 秒时限到了按失败收尾，界面不再一直显示忙，能重新开始。
+    let (h, shots) = record_env("hang-start", "drag:100,10,400,100 wait:17 capture-debug");
+    let out = gui(&h);
+    let after = line(&out, "self-test key capture-debug:");
+    assert!(after.contains("recording=none"), "{after}");
+    assert!(after.contains("didn't start recording within 15 s"), "{after}");
+    assert!(recordings(&shots).is_empty());
+    assert_no_temp_left(&shots);
+}
+
+#[test]
+#[ignore = "开屏幕外的真实截图界面。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_stop_that_never_calls_back_finishes_at_the_deadline() {
+    // 停流回调一直不来：8 秒时限到了收尾（浮条撤下、能再开一次），按失败报出来。
+    let (h, shots) = record_env("hang-stop", "drag:100,10,400,100 wait:1 escape wait:9 capture-debug");
+    let out = gui(&h);
+    let stopped = line(&out, "self-test key escape:");
+    assert!(stopped.contains("record stop esc"), "{stopped}");
+    assert!(stopped.contains("stopping=true"), "{stopped}");
+    let after = line(&out, "self-test key capture-debug:");
+    assert!(after.contains("recording=none"), "{after}");
+    assert!(after.contains("didn't finish 8 s after stopping"), "{after}");
+    assert!(recordings(&shots).is_empty());
+    assert_no_temp_left(&shots);
+}
+
+#[test]
+#[ignore = "开屏幕外的真实截图界面。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_quit_right_after_stop_waits_for_the_same_finish_signal() {
+    // 点了停止、排队的任务还没跑就退出：停流请求在点停止那一轮就发出了，退出钩子立刻等到写完并存好，
+    // 不会白等满 3 秒、留下没封尾的文件。
+    let (h, shots) = record_env("", "drag:100,10,400,100 wait:1 record-quit");
+    let out = gui(&h);
+    let quit = line(&out, "self-test key record-quit:");
+    let ms: u64 = quit
+        .split("quit_ms=")
+        .nth(1)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|n| n.parse().ok())
+        .expect("quit_ms");
+    assert!(ms < 1000, "退出钩子等了 {ms} ms：{quit}");
+    assert!(quit.contains("record saved"), "{quit}");
+    assert!(quit.contains("recording=none"), "{quit}");
+    assert_eq!(recordings(&shots).len(), 1);
+    assert_no_temp_left(&shots);
 }
 
 /// 存出来的 PNG 里文字标注默认色（红 #FF453A）像素的外框（像素坐标），没有就是 None。
