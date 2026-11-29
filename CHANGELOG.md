@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.23] - 2026-11-29
+
 ### Added
 
 - Screenshot: a Text tool (T) in the annotation toolbar. Click inside the selection to type, Chinese input methods included; Return or a click elsewhere places the text, Esc discards it. Text uses the current color and one of four sizes, can be dragged to a new spot, and ⌘Z undoes it. Copy, Save and Pin include it exactly where it appears on screen.
