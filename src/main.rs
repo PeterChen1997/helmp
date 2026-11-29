@@ -603,6 +603,9 @@ fn self_test(cx: &mut App, window: AnyWindowHandle, launcher: Entity<Launcher>, 
                     } else {
                         None
                     };
+                    // 上一步若是按键（如文字框里回车落字），屏幕外的窗口还停在按键前那一帧，
+                    // 命中测试会按旧画面算：先补画一帧。
+                    let _ = target.update(cx, |_, window, cx| window.draw(cx).clear(cx));
                     for mut event in events {
                         // 屏幕外的窗口系统不驱动重绘：每个事件后手动画一帧，按下 / 抬起之间的
                         // 状态（开关等控件靠它判断一次完整的点击）才会更新。

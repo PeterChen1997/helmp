@@ -9,7 +9,7 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
-use super::annotation::{BLOCK_SIZES, COLORS, Editor, Tool, WIDTHS};
+use super::annotation::{BLOCK_SIZES, COLORS, Editor, TEXT_SIZES, Tool, WIDTHS};
 use super::geometry::Rect;
 use super::record::Audio;
 use super::{Act, Tab};
@@ -52,7 +52,7 @@ const CLOSE: ActionButton = (Act::Close, "x", "关闭", "Close", "Esc");
 /// 遮罩工具栏右侧的操作，复制（主操作）在最右。
 pub const ACTIONS: [ActionButton; 4] = [SAVE, RECOGNIZE, PIN, COPY];
 
-const TOOLS: [(Option<Tool>, &str, &str, &str, &str); 8] = [
+const TOOLS: [(Option<Tool>, &str, &str, &str, &str); 9] = [
     (None, "move", "调整选区", "Adjust Selection", "v"),
     (
         Some(Tool::Rectangle),
@@ -79,6 +79,7 @@ const TOOLS: [(Option<Tool>, &str, &str, &str, &str); 8] = [
         "Rectangular Mosaic",
         "m",
     ),
+    (Some(Tool::Text), "type", "文字", "Text", "t"),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -506,6 +507,15 @@ fn options(
                     trf!("笔宽 {width} 点", "{width} pt stroke"),
                 )
             }
+            // 文字的字号和笔宽共用同一个档位。
+            Tool::Text => {
+                let size = TEXT_SIZES[index];
+                (
+                    Edit::Width(index),
+                    index == editor.width,
+                    trf!("字号 {size} 点", "{size} pt text"),
+                )
+            }
             _ => (
                 Edit::Width(index),
                 index == editor.width,
@@ -518,6 +528,13 @@ fn options(
                 .size(px(5. + index as f32 * 4.))
                 .border_1()
                 .border_color(pal.fg)
+        } else if tool == Tool::Text {
+            // 四档字号画成由小到大的「A」。
+            div()
+                .text_size(px(10. + index as f32 * 3.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(pal.fg)
+                .child("A")
         } else {
             div()
                 .w(px(16.))

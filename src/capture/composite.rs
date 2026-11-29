@@ -238,13 +238,30 @@ fn draw_marks(
     // 标注坐标 y 向下。先翻转到左上角，再减去裁剪原点。
     CGContext::translate_ctm(ctx, 0., f64::from(crop.h));
     CGContext::scale_ctm(ctx, 1., -1.);
-    for drawing in marks.iter().filter_map(|mark| mark.drawing()) {
+    // 文字叠在所有笔迹上面（和预览一致，见 preview::layer）。
+    let (texts, others): (Vec<_>, Vec<_>) = marks
+        .iter()
+        .filter_map(|mark| mark.drawing())
+        .partition(|drawing| matches!(drawing, Drawing::Text { .. }));
+    for drawing in others.into_iter().chain(texts) {
         match drawing {
             Drawing::Ink(shape, color, width, opacity) => {
                 CGContext::save_g_state(ctx);
                 CGContext::translate_ctm(ctx, -f64::from(crop.x), -f64::from(crop.y));
                 CGContext::scale_ctm(ctx, scale, scale);
                 draw_ink(&context, &srgb, shape, color, width, opacity);
+                CGContext::restore_g_state(ctx);
+            }
+            Drawing::Text {
+                at,
+                text,
+                color,
+                size,
+            } => {
+                CGContext::save_g_state(ctx);
+                CGContext::translate_ctm(ctx, -f64::from(crop.x), -f64::from(crop.y));
+                CGContext::scale_ctm(ctx, scale, scale);
+                super::text::draw(&context, at, text, size, color);
                 CGContext::restore_g_state(ctx);
             }
             Drawing::Mosaic(area, size) => {

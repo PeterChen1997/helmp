@@ -30,6 +30,7 @@ pub mod record;
 mod result;
 mod screen_capture_kit;
 mod selector;
+mod text;
 mod toast;
 mod toolbar;
 
@@ -251,7 +252,9 @@ fn state(cx: &mut App) -> &mut Captures {
 
 /// 图形自检时窗口摆在屏幕外、不激活 Helmp、不弹另存为面板。
 pub fn offscreen() -> bool {
+    // HELMP_SELF_TEST_KEY_WINDOW（输入法回归）：和面板一样真的上屏、成为 key window，真实按键和输入法才进得来。
     crate::settings::self_test_offscreen()
+        && std::env::var_os("HELMP_SELF_TEST_KEY_WINDOW").is_none()
 }
 
 /// 记一行发生了什么（自检读它判断复制 / 保存是否发生；`HELMP_TRACE` 时也打到 stderr）。
@@ -554,7 +557,8 @@ pub fn act(action: Act, cx: &mut App) {
                 Ok(png) => png,
                 Err(err) => {
                     close_session(true, cx);
-                    fail(err, cx);
+                    // 裁图 / 合成标注（含文字）失败：单独记，不和「打开截图界面」混在一起。
+                    fail_at("capture.composite", err, cx);
                     return;
                 }
             };
@@ -915,9 +919,22 @@ pub fn debug_state(cx: &mut App) -> String {
         .collect();
     let recording = record::debug_state(cx);
     let tab = session.as_ref().map(|session| session.read(cx).tab);
+    // 已落下的文字标注：内容和左上角（自检核对位置、拖动）。
+    let texts: Vec<(String, (f64, f64))> = session
+        .as_ref()
+        .map(|session| {
+            session
+                .read(cx)
+                .editor
+                .marks()
+                .iter()
+                .filter_map(|mark| mark.text().map(|(text, at)| (text.to_string(), (at.x, at.y))))
+                .collect()
+        })
+        .unwrap_or_default();
     let captures = state(cx);
     format!(
-        "overlays={overlays} selection={selection:?} hover={hover:?} busy={busy} tab={tab:?} recording={recording} result={result:?} result_focused={result_focused:?} result_nonactivating={result_nonactivating:?} pins={} pin_sizes={pins:?} log={:?}",
+        "overlays={overlays} selection={selection:?} hover={hover:?} busy={busy} tab={tab:?} recording={recording} texts={texts:?} result={result:?} result_focused={result_focused:?} result_nonactivating={result_nonactivating:?} pins={} pin_sizes={pins:?} log={:?}",
         captures.pins.len(),
         captures.log
     )

@@ -182,10 +182,10 @@ fn gui_ocr_mode_recognizes_on_release_and_copies() {
 fn gui_pin_then_copy_and_close() {
     // 选区 (100,10)–(400,100)，工具栏从屏幕左边开始，「钉图」在 (539,125)（最左是关闭和「截图 | 录屏」切换）。
     // 钉住后 ⌘C 复制钉图（600×180 像素），Esc 关掉钉图；Esc 也能直接关掉截图界面。
-    let keys = "drag:100,10,400,100 click:539,125 cmd-c escape";
+    let keys = "drag:100,10,400,100 click:569,125 cmd-c escape";
     let h = capture_env(Helmp::new(), "screenshot-capture", keys);
     let out = gui(&h);
-    let pinned = line(&out, "self-test key click:539,125:");
+    let pinned = line(&out, "self-test key click:569,125:");
     assert!(
         pinned.contains("overlays=0") && pinned.contains("pins=1"),
         "{pinned}"
@@ -223,8 +223,8 @@ fn gui_annotations_are_baked_into_the_saved_retina_png() {
 
     // 选区 (12,6)–(550,110)，主工具栏下方只有一排的空间，选项排到主工具栏上面。
     let keys = concat!(
-        "drag:12,6,550,110 click:203,135 click:288,92 drag:32,24,80,48 ",
-        "click:427,92 cmd-a ~B2285C enter drag:90,24,130,48 ",
+        "drag:12,6,550,110 click:203,135 click:318,92 drag:32,24,80,48 ",
+        "click:457,92 cmd-a ~B2285C enter drag:90,24,130,48 ",
         "click:383,135 drag:150,24,198,54 cmd-z cmd-shift-z cmd-s"
     );
     let shots = h.root.join("shots");
@@ -281,9 +281,9 @@ fn gui_annotations_are_baked_into_the_saved_retina_png() {
 #[test]
 #[ignore = "开屏幕外的真实截图界面。手动运行：cargo test --release --test e2e_capture -- --ignored"]
 fn gui_rightmost_capture_button_copies() {
-    let keys = "drag:12,6,550,110 click:569,135";
+    let keys = "drag:12,6,550,110 click:598,135";
     let out = gui(&capture_env(Helmp::new(), "screenshot-capture", keys));
-    let copied = line(&out, "self-test key click:569,135:");
+    let copied = line(&out, "self-test key click:598,135:");
     assert!(copied.contains("overlays=0"), "{out}");
     assert!(copied.contains("[dry-run] copy image 1076x208"), "{out}");
 }
@@ -372,7 +372,7 @@ fn screenshot_history_scope_lists_reopens_and_deletes() {
 fn gui_completed_captures_are_kept_in_history() {
     // 复制、钉图之后，最终图（Retina 原始像素）记进截图历史，元数据写明怎么用掉的；
     // 只是关掉截图界面（Esc / ⌘W）的不记。
-    let keys = "drag:12,6,550,110 click:569,135";
+    let keys = "drag:12,6,550,110 click:598,135";
     let h = capture_env(Helmp::new(), "screenshot-capture", keys);
     let out = gui(&h);
     let entries = history(&h);
@@ -388,7 +388,7 @@ fn gui_completed_captures_are_kept_in_history() {
     assert_eq!(png_size(&png), (1076, 208));
     assert!(out.contains("history Copied 1076x208"), "{out}");
 
-    let keys = "drag:100,10,400,100 click:539,125";
+    let keys = "drag:100,10,400,100 click:569,125";
     let h = capture_env(Helmp::new(), "screenshot-capture", keys);
     let out = gui(&h);
     let entries = history(&h);
@@ -409,7 +409,7 @@ fn gui_completed_captures_are_kept_in_history() {
     let h = capture_env(
         Helmp::new().config(|c| c["screenshot"] = serde_json::json!({"history": false})),
         "screenshot-capture",
-        "drag:12,6,550,110 click:569,135",
+        "drag:12,6,550,110 click:598,135",
     );
     let out = gui(&h);
     assert!(out.contains("[dry-run] copy image 1076x208"), "{out}");
@@ -424,7 +424,7 @@ fn gui_pin_zooms_with_the_wheel_and_closes_with_cmd_w() {
     // ⌘W 和 Esc 一样关掉钉图。缩小后滚轮要落在钉图里面才算（左上角附近，缩到多小都还在窗口里）；
     // 每步的尺寸后面若多出「gpui=…」，说明 GPUI 的视口没跟上窗口大小，工具栏和滚动区域会停在旧尺寸。
     let keys = concat!(
-        "drag:100,10,400,100 click:539,125 scroll:150,45,120 ",
+        "drag:100,10,400,100 click:569,125 scroll:150,45,120 ",
         "scroll:150,45,-120 scroll:5,5,-5000 scroll:5,5,-5000 scroll:5,5,-5000 ",
         "scroll:5,5,-5000 scroll:5,5,5000 scroll:5,5,5000 scroll:5,5,5000 ",
         "scroll:5,5,5000 scroll:5,5,5000 scroll:5,5,5000 scroll:5,5,5000 cmd-w"
@@ -637,4 +637,88 @@ fn gui_escape_stops_recording() {
     assert!(stopped.contains("record stop esc"), "{stopped}");
     assert!(stopped.contains("recording=none"), "{stopped}");
     assert_eq!(recordings(&shots).len(), 1);
+}
+
+/// 存出来的 PNG 里文字标注默认色（红 #FF453A）像素的外框（像素坐标），没有就是 None。
+fn red_bbox(path: &std::path::Path) -> Option<(usize, usize, usize, usize)> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(std::fs::read(path).unwrap()))
+        .read_info()
+        .unwrap();
+    let mut buffer = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buffer).unwrap();
+    let channels = info.color_type.samples();
+    let mut bbox: Option<(usize, usize, usize, usize)> = None;
+    for y in 0..info.height as usize {
+        for x in 0..info.width as usize {
+            let offset = y * info.line_size + x * channels;
+            let [r, g, b] = <[u8; 3]>::try_from(&buffer[offset..offset + 3]).unwrap();
+            if r > 200 && g < 120 && b < 120 {
+                bbox = Some(match bbox {
+                    None => (x, y, x, y),
+                    Some((x0, y0, x1, y1)) => (x0.min(x), y0.min(y), x1.max(x), y1.max(y)),
+                });
+            }
+        }
+    }
+    bbox
+}
+
+fn saved_png(shots: &std::path::Path, out: &str) -> std::path::PathBuf {
+    let files: Vec<_> = std::fs::read_dir(shots)
+        .unwrap_or_else(|err| panic!("{} 没有创建：{err}\n{out}", shots.display()))
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    assert_eq!(files.len(), 1, "{files:?}");
+    files[0].clone()
+}
+
+#[test]
+#[ignore = "开真实的图形界面（屏幕外、不抢焦点，但菜单栏会短暂出现图标）。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_text_tool_places_moves_and_bakes_text_into_the_png() {
+    // 文字工具（T）：在选区里点一下出输入框，打中英文、回车落字；按住拖到别处；⌘S 存出的图里，
+    // 字就在拖过去的位置（2 倍屏：选区 (100,10) 起，字左上角 (180,66.5) → 图里约 x=160 像素起）。
+    let keys = "drag:100,10,400,100 t click:140,45 ~你好Helmp enter drag:150,45,190,75 wait:1 cmd-s";
+    let h = Helmp::new();
+    let shots = h.root.join("shots");
+    let shots_for_config = shots.display().to_string();
+    let h = capture_env(
+        h.config(move |c| c["screenshot"] = serde_json::json!({ "save_dir": shots_for_config })),
+        "screenshot-capture",
+        keys,
+    );
+    let out = gui(&h);
+    // 默认 14 pt：点下的位置落在第一行中间，左上角在点的左边、往上半行。
+    let placed = line(&out, "self-test key enter:");
+    assert!(placed.contains(r#"texts=[("你好Helmp", (140.0, 36.5))]"#), "{placed}");
+    let moved = line(&out, "self-test key wait:1:");
+    assert!(moved.contains(r#"texts=[("你好Helmp", (180.0, 66.5))]"#), "拖动后只剩新位置：{moved}");
+    let saved = line(&out, "self-test key cmd-s:");
+    assert!(saved.contains("toast Saved"), "{saved}");
+    let png = saved_png(&shots, &out);
+    let (x0, y0, _, _) = red_bbox(&png).unwrap_or_else(|| panic!("存出的图里没有文字：{out}"));
+    assert!((158..=166).contains(&x0) && (110..=122).contains(&y0), "文字位置不对：{x0},{y0}");
+}
+
+#[test]
+#[ignore = "开真实的图形界面（屏幕外、不抢焦点，但菜单栏会短暂出现图标）。手动运行：cargo test --release --test e2e_capture -- --ignored"]
+fn gui_text_escape_cancels_typing_and_cmd_s_keeps_unsubmitted_text() {
+    // 正在输入时 Esc 只丢掉这段字，截图界面还开着；再打一段不按回车直接 ⌘S，存出的图里也要有它。
+    let keys = "drag:100,10,400,100 t click:140,45 ~丢掉 escape click:140,45 ~Keep cmd-s";
+    let h = Helmp::new();
+    let shots = h.root.join("shots");
+    let shots_for_config = shots.display().to_string();
+    let h = capture_env(
+        h.config(move |c| c["screenshot"] = serde_json::json!({ "save_dir": shots_for_config })),
+        "screenshot-capture",
+        keys,
+    );
+    let out = gui(&h);
+    let cancelled = line(&out, "self-test key escape:");
+    assert!(
+        cancelled.contains("overlays=1") && cancelled.contains("texts=[]"),
+        "Esc 只取消输入、不关截图：{cancelled}"
+    );
+    let saved = line(&out, "self-test key cmd-s:");
+    assert!(saved.contains("toast Saved"), "{saved}");
+    assert!(red_bbox(&saved_png(&shots, &out)).is_some(), "没按回车的字也要存进图里：{out}");
 }

@@ -86,6 +86,60 @@ pub fn layer(
     marks: Vec<Arc<Mark>>,
     mosaic: Option<Arc<MosaicSource>>,
 ) -> impl IntoElement {
+    let texts: Vec<Div> = marks
+        .iter()
+        .filter_map(|mark| match mark.drawing()? {
+            Drawing::Text {
+                at,
+                text,
+                color,
+                size,
+            } => Some(
+                label(text, color, size)
+                    .absolute()
+                    .left(px((at.x - selection.x) as f32))
+                    .top(px((at.y - selection.y) as f32)),
+            ),
+            _ => None,
+        })
+        .collect();
+    div()
+        .absolute()
+        .size_full()
+        .child(ink(selection, marks, mosaic))
+        // 文字裁在选区里，和导出的图一致。
+        .child(
+            div()
+                .absolute()
+                .left(px(selection.x as f32))
+                .top(px(selection.y as f32))
+                .w(px(selection.w as f32))
+                .h(px(selection.h as f32))
+                .overflow_hidden()
+                .children(texts),
+        )
+}
+
+/// 一段文字标注的样子（画布上已落下的字、正在输入的框共用）：字体、字重、行高与导出一致（见 [`super::text`]）。
+pub fn label(text: &str, color: u32, size: f64) -> Div {
+    text_style(div(), color, size).child(text.to_string())
+}
+
+pub fn text_style<E: Styled>(element: E, color: u32, size: f64) -> E {
+    element
+        .whitespace_nowrap()
+        .font_family(".SystemUIFont")
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(size as f32))
+        .line_height(px(super::text::line_height(size) as f32))
+        .text_color(rgb(color))
+}
+
+fn ink(
+    selection: Rect,
+    marks: Vec<Arc<Mark>>,
+    mosaic: Option<Arc<MosaicSource>>,
+) -> impl IntoElement {
     canvas(
         |_, _, _| {},
         move |_, (), window, _| {
@@ -118,6 +172,8 @@ pub fn layer(
                                 window.paint_quad(fill(bounds_at(area), black()));
                             }
                         }
+                        // 文字用元素画（见下面的 `texts`），盖在所有笔迹上，导出也这样叠。
+                        Drawing::Text { .. } => {}
                     }
                 }
             });

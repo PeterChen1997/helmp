@@ -346,6 +346,11 @@ pub fn plugin_source(event: SourceEvent) {
     }
 }
 
+/// 截图上落了一段文字标注：只发字号档位（pt），不发文字内容。
+pub fn capture_text_added(size: f64) {
+    track("capture_text_add", json!({ "size": size as u32 }));
+}
+
 /// 区域录屏开始：`entry` 是入口（`toolbar` 截图工具栏 / `hotkey` 区域录屏快捷键），两个布尔是这次录不录系统声音、麦克风
 /// （麦克风没授权时记实际的 false）。
 pub fn recording_start(entry: &'static str, system_audio: bool, microphone: bool) {

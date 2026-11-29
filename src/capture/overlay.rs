@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::component::input::{InputEvent, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::*;
 
@@ -29,8 +29,12 @@ pub struct Overlay {
     /// 鼠标的最新位置（本屏坐标），决定光标形状。
     mouse: geometry::Point,
     hex: Entity<InputState>,
+    /// 文字工具的输入框，和正在输入的那段字的左上角（本屏坐标）；没在输入时是 None。
+    text: Entity<InputState>,
+    typing: Option<geometry::Point>,
     _observe: Subscription,
     _hex_input: Subscription,
+    _text_input: Subscription,
 }
 
 impl Overlay {
@@ -63,15 +67,84 @@ impl Overlay {
                 _ => {}
             },
         );
+        let text = cx.new(|cx| InputState::new(window, cx));
+        let text_input = cx.subscribe_in(
+            &text,
+            window,
+            |this, _, event: &InputEvent, window, cx| match event {
+                // 回车落字。输入法组字时的回车由输入法先收走（上屏拼音），不会到这里。
+                InputEvent::PressEnter { .. } => this.commit_text(window, cx),
+                // 框跟着字变宽。
+                InputEvent::Change => cx.notify(),
+                _ => {}
+            },
+        );
         Self {
             session,
             index,
             focus,
             mouse: geometry::Point::default(),
             hex,
+            text,
+            typing: None,
             _observe: observe,
             _hex_input: hex_input,
+            _text_input: text_input,
         }
+    }
+
+    /// 在 `at`（点下去的位置）开一个文字输入框：字的左上角让点下的位置落在第一行中间。
+    fn start_text(&mut self, at: geometry::Point, window: &mut Window, cx: &mut Context<Self>) {
+        let size = self.session.read(cx).editor.text_size();
+        let half = super::text::line_height(size) / 2.0;
+        self.typing = Some(geometry::Point::new(at.x, at.y - half));
+        self.text.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// 把输入框里的字落到截图上（空的就当取消）。回车、点别处、换工具、复制 / 保存前都会调。
+    fn commit_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.typing.take() else {
+            return;
+        };
+        let value = self.text.read(cx).value().to_string();
+        self.text
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.focus.focus(window, cx);
+        let index = self.index;
+        self.session.update(cx, |session, cx| {
+            if !session.selected().is_some_and(|(ix, _)| ix == index) {
+                return;
+            }
+            let size = session.editor.text_size();
+            let extent = super::text::measure(value.trim_end(), size);
+            if session.editor.add_text(at, &value, size, extent) {
+                crate::telemetry::capture_text_added(size);
+            }
+            cx.notify();
+        });
+        cx.notify();
+    }
+
+    /// Esc：丢掉正在输入的字，不关截图界面。
+    fn cancel_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.typing.take().is_some() {
+            self.text
+                .update(cx, |input, cx| input.set_value("", window, cx));
+            self.focus.focus(window, cx);
+            cx.notify();
+        }
+    }
+
+    /// 工具栏上的复制 / 保存 / 钉图等：先把正在输入的字落下，导出的图里才有它。
+    fn press(&mut self, action: Act, window: &mut Window, cx: &mut Context<Self>) {
+        if action != Act::Close {
+            self.commit_text(window, cx);
+        }
+        cx.defer(move |cx| act(action, cx));
     }
 
     fn primary(&self, cx: &App) -> Act {
@@ -150,7 +223,22 @@ impl Overlay {
         });
     }
 
-    fn toolbar_edit(&self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+    fn toolbar_edit(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        match edit {
+            // 改颜色、字号时接着输入，正在输入的字跟着变。
+            Edit::Color(_) | Edit::Width(_) | Edit::StepSize(_) if self.typing.is_some() => {
+                self.edit(edit, cx);
+                self.text.update(cx, |input, cx| input.focus(window, cx));
+                cx.notify();
+                return;
+            }
+            // 撤销时正在输入的字直接丢掉（还没落下，撤销的就是它）。
+            Edit::Undo if self.typing.is_some() => {
+                self.cancel_text(window, cx);
+                return;
+            }
+            _ => self.commit_text(window, cx),
+        }
         self.focus.focus(window, cx);
         self.edit(edit, cx);
         if matches!(edit, Edit::Select(_) | Edit::Color(_)) {
@@ -162,10 +250,16 @@ impl Overlay {
     }
 
     fn on_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window, cx);
         let p = local(event.position);
         self.mouse = p;
+        // 正在输入时点别处：落字，这一下不做别的。
+        if self.typing.is_some() {
+            self.commit_text(window, cx);
+            return;
+        }
+        self.focus.focus(window, cx);
         let index = self.index;
+        let mut type_at = None;
         let effect = self.session.update(cx, |session, cx| {
             if session.busy {
                 return Effect::None;
@@ -175,7 +269,15 @@ impl Overlay {
                     && let Some(tool) = session.editor.tool
                 {
                     if selection.contains(p) {
-                        session.editor.begin(tool, p);
+                        if tool == Tool::Text {
+                            // 点在已有的字上：拖动它；点在空白处：开输入框。
+                            match session.editor.text_at(p) {
+                                Some(mark) => session.editor.begin_move(mark, p),
+                                None => type_at = Some(p),
+                            }
+                        } else {
+                            session.editor.begin(tool, p);
+                        }
                         cx.notify();
                     }
                     return Effect::None;
@@ -198,6 +300,11 @@ impl Overlay {
             cx.notify();
             effect
         });
+        if let Some(at) = type_at {
+            // 根元素按下时会把焦点抢回遮罩（track_focus）：这一下的焦点归输入框。
+            window.prevent_default();
+            self.start_text(at, window, cx);
+        }
         self.apply(effect, cx);
     }
 
@@ -265,7 +372,12 @@ impl Overlay {
         self.apply(effect, cx);
     }
 
-    fn on_right(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_right(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // 右键先丢掉正在输入的字（和其他工具右键取消正在画的一笔一样）。
+        if self.typing.is_some() {
+            self.cancel_text(window, cx);
+            return;
+        }
         let effect = self.session.update(cx, |session, cx| {
             if session.busy {
                 return Effect::None;
@@ -294,6 +406,21 @@ impl Overlay {
         // 在 HEX 颜色框里打字时按键归输入框，但 Esc / ⌘W 照样关掉截图界面。
         if self.hex.focus_handle(cx).is_focused(window) && !is_close_key(&event.keystroke) {
             return;
+        }
+        // 正在输入文字：按键归输入框；Esc 只丢掉这段字，⌘W 照样关掉截图界面，
+        // ⌘S 先落字再保存（输入框不管 ⌘S，导出的图里要有这段字）。
+        if self.typing.is_some() {
+            let keystroke = &event.keystroke;
+            if keystroke.key == "escape" {
+                cx.stop_propagation();
+                self.cancel_text(window, cx);
+                return;
+            }
+            if keystroke.key == "s" && keystroke.modifiers.platform {
+                self.commit_text(window, cx);
+            } else if !is_close_key(keystroke) {
+                return;
+            }
         }
         let keystroke = &event.keystroke;
         let command = keystroke.modifiers.platform;
@@ -332,6 +459,49 @@ impl Overlay {
         };
         cx.stop_propagation();
         cx.defer(move |cx| act(action, cx));
+    }
+}
+
+impl Overlay {
+    /// 正在输入的文字框：字的颜色、字号、字体和落下后一样（所见即所得），外面一圈细框标出正在编辑。
+    fn text_box(
+        &self,
+        at: geometry::Point,
+        editor: &super::annotation::Editor,
+        pal: &Palette,
+        cx: &App,
+    ) -> impl IntoElement {
+        let size = editor.text_size();
+        let line = super::text::line_height(size);
+        let value = self.text.read(cx).value();
+        // 宽度按已输入的字量出来，再留一个字宽给光标和正在组字的拼音。
+        let width = super::text::measure(&value, size).0 + size * 1.5;
+        let inset = 3.0;
+        div()
+            .absolute()
+            .left(px((at.x - inset) as f32))
+            .top(px((at.y - inset) as f32))
+            .p(px((inset - 1.0) as f32))
+            .border_1()
+            .border_color(pal.accent)
+            .rounded(px(3.))
+            // 点在框里是在编辑，不是「点别处落字」。
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child({
+                let input = super::preview::text_style(
+                    Input::new(&self.text)
+                        .appearance(false)
+                        .bordered(false)
+                        .focus_bordered(false),
+                    editor.color(),
+                    size,
+                )
+                .px_0()
+                .py_0()
+                .w(px(width as f32));
+                // `Input::h` 只管多行输入框；单行的高度走 Styled，正好一行，字和落下后的位置一致。
+                Styled::h(input, px(line as f32))
+            })
     }
 }
 
@@ -443,7 +613,18 @@ impl Render for Overlay {
         let pressing = selector.pressing();
         let hole = selection.or(hover);
         let annotating = selected && session.editor.tool.is_some();
-        let cursor = if annotating {
+        let cursor = if annotating && session.editor.tool == Some(Tool::Text) {
+            // 文字：在已落下的字上可以拖，空白处点一下打字。
+            if session.editor.text_at(self.mouse).is_some() {
+                if session.editor.drawing() {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                }
+            } else {
+                CursorStyle::IBeam
+            }
+        } else if annotating {
             CursorStyle::Crosshair
         } else {
             cursor_for(selector.hit(self.mouse), pressing)
@@ -478,6 +659,9 @@ impl Render for Overlay {
                     marks,
                     session.mosaic(self.index).cloned(),
                 ));
+            }
+            if let Some(at) = self.typing {
+                root = root.child(self.text_box(at, &session.editor, &pal, cx));
             }
         }
         if let Some(rect) = hole {
@@ -518,7 +702,12 @@ impl Render for Overlay {
                                     overlay.toolbar_edit(edit, window, cx)
                                 })
                             }),
-                            Rc::new(|action, _, cx| cx.defer(move |cx| act(action, cx))),
+                            {
+                                let entity = cx.entity();
+                                Rc::new(move |action, window, cx| {
+                                    entity.update(cx, |overlay, cx| overlay.press(action, window, cx))
+                                })
+                            },
                         )),
                 );
             }

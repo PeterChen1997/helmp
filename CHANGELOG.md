@@ -8,6 +8,7 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ### Added
 
+- Screenshot: a Text tool (T) in the annotation toolbar. Click inside the selection to type, Chinese input methods included; Return or a click elsewhere places the text, Esc discards it. Text uses the current color and one of four sizes, can be dragged to a new spot, and ⌘Z undoes it. Copy, Save and Pin include it exactly where it appears on screen.
 - Region screen recording. In the screenshot toolbar, switch Capture to Record and click Start Recording, or set a Record Screen Area shortcut in Settings › Screenshot (none by default) to start recording as soon as you release the mouse. While recording, a red frame marks the area and a bar below it shows the time and a Stop button; the menu bar shows the time too. Stop with that button, the menu bar item, <kbd>esc</kbd> or the shortcut again. The MP4 is saved to your screenshot folder, with Copy File and Show in Finder. System audio (on by default) and the microphone (off by default) can be switched on the toolbar or in Settings; without microphone access only the screen and system audio are recorded. The frame and the bar are never in the video. Needs macOS 15 or later.
 - Settings › Models: Test Connection now also fetches the provider's model list (OpenAI-compatible APIs, Ollama and Anthropic). Once it arrives, the Model field shows a ⌄ and a list below it that filters as you type, with ↑↓ to move, ↩ to choose and Esc to close; you can still type a model that isn't listed. The list is fetched even if the connection test fails (say, before a model name is filled in), and if the provider doesn't list its models, the status line says why.
 
@@ -21,6 +22,7 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 #### 新增
 
+- 截图：标注工具栏新增「文字」工具（T）。在选区里点一下就能打字，中文输入法照常组字；回车或点别处落字，Esc 放弃。文字用当前颜色，字号有四档，落下后可以拖到别处，⌘Z 可撤销。复制、保存、钉图的结果里文字的位置、颜色、字号和屏幕上一致。
 - 区域录屏。在截图工具栏上把「截图」切到「录屏」，点「开始录制」；或在「设置 › 截图」里给「区域录屏」录一个快捷键（默认不设），框选后松开鼠标就开始录。录制中选区外有一圈红框，下方浮条显示时长和「停止」，菜单栏上也显示时长。点停止、点菜单栏、按 <kbd>esc</kbd> 或再按一次快捷键都能停。mp4 存到截图保存位置，可以复制文件或在访达中显示。系统声音（默认开）和麦克风（默认关）在工具栏或设置里切换；没有麦克风权限时只录画面和系统声音。红框和浮条不会被录进视频。需要 macOS 15 或更新。
 - 设置 › 模型：「测试连接」时会顺带拉取服务商的模型列表（OpenAI 兼容接口、Ollama、Anthropic）。拉到后模型名输入框右侧出现 ⌄，框下方弹出随输入实时筛选的列表，↑↓ 选择、↩ 确认、Esc 收起；列表里没有的模型照样可以手填。连接测试失败（比如还没填模型名）时列表也照常拉取；服务商不提供列表时，状态行会说明原因。
 
