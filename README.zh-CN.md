@@ -20,7 +20,7 @@ Helmp（读作 help me）是一个 Spotlight 式的 macOS 启动器：按 <kbd>�
 > **当前状态：早期。** Helmp 还在积极开发中。签名并经过 Apple 公证的安装包可以在 [GitHub Releases](https://github.com/PeterChen1997/helmp/releases/latest) 下载，也可以从源码构建。
 
 <p align="center">
-  <img src="docs/images/screenshot-home.png" width="720" alt="首页：等你处理的会话、最近使用与快捷命令">
+  <img src="docs/images/screenshot-home.png" width="720" alt="呼出时只有一行搜索栏，打字后按结果向下展开">
 </p>
 
 | Agent 会话 | 剪贴板历史 |
@@ -162,7 +162,7 @@ open target/release/Helmp.app
 | <kbd>↑</kbd> <kbd>↓</kbd> | 选择（在翻译里，输入框为空时 <kbd>↑</kbd> 翻出最近的原文） |
 | <kbd>↵</kbd> | 执行主操作 |
 | <kbd>⌘K</kbd> | 当前项的更多操作 |
-| <kbd>⇥</kbd> | 在首页或搜索结果里：进入选中项所属的扩展；在扩展里：切换筛选（如 全部 / 文本 / 图片 / 文件） |
+| <kbd>⇥</kbd> | 在根搜索里：进入选中项所属的扩展（以完整尺寸打开）；在扩展里：切换筛选（如 全部 / 文本 / 图片 / 文件） |
 | <kbd>esc</kbd> | 依次：关闭操作菜单 → 关闭结果或确认页 → 退出扩展 → 收起面板。在剪贴板里直接收起面板 |
 | <kbd>⌫</kbd> | 在扩展里、输入框为空时：退出扩展 |
 | <kbd>⌘,</kbd> | 打开设置 |
@@ -189,7 +189,7 @@ Helmp 保存的所有东西都在同一个目录里：
 ```
 ~/Library/Application Support/Helmp/
 ├── config.json          设置，含网页搜索引擎（不含任何密钥）
-├── history.json         首页「最近使用」，最多 30 条
+├── history.json         最近执行过的结果（搜索时排在前面），最多 30 条
 ├── clipboard.sqlite     剪贴板历史
 ├── clipboard-images/    复制过的图片
 ├── snippets.json        你的文本片段

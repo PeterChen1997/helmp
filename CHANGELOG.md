@@ -6,6 +6,16 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- The launcher opens as a single search bar with nothing below it, like Spotlight: no more suggestions, recent items or quick commands on an empty query. As you type, the panel grows downward to fit the results (its top edge stays put) up to 520 pt, then the list scrolls with a fade at the bottom; delete the text and it shrinks back to one line. While an input method is composing, the panel waits for the committed text before searching. The main search shows only the list, without the bottom bar or the detail pane: the selected row says what Return does and shows ⌘K. Press Tab to open an extension at the full 720 × 520 size, as before. If nothing matches, one line says so.
+
+### 简体中文
+
+#### 变更
+
+- 启动器呼出时只有一行搜索栏，下面什么都不显示（类似 Spotlight），不再摆首页推荐、最近使用和快捷命令。打字后面板按结果向下长高（顶边不动），最高 520 pt，再多就在列表里滚动、底部渐隐；删空后收回一行。输入法组字期间先不搜，上屏后再搜。根搜索只显示列表，没有底栏和右侧详情栏：选中行右侧写着回车做什么，并带 ⌘K。按 Tab 进入扩展时仍是完整的 720 × 520。没有结果时只多一行提示。
+
 ## [0.4.23] - 2026-11-29
 
 ### Added

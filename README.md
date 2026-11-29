@@ -20,7 +20,7 @@ Helmp (read it as "help me") is a Spotlight-style launcher for macOS. Press <kbd
 > **Status: early.** Helmp is under active development. A signed and notarized build is on [GitHub Releases](https://github.com/PeterChen1997/helmp/releases/latest), or you can build it from source.
 
 <p align="center">
-  <img src="docs/images/screenshot-home.png" width="720" alt="Home: waiting agent sessions, recent items and quick commands">
+  <img src="docs/images/screenshot-home.png" width="720" alt="The launcher opens as one search bar and grows downward as results come in">
 </p>
 
 | Agent sessions | Clipboard history |
@@ -162,7 +162,7 @@ In the panel:
 | <kbd>↑</kbd> <kbd>↓</kbd> | Move selection (in Translate, <kbd>↑</kbd> in an empty input recalls recent source texts) |
 | <kbd>↵</kbd> | Run the primary action |
 | <kbd>⌘K</kbd> | More actions for the selected item |
-| <kbd>⇥</kbd> | On the home view or in search results: enter the selected item's extension. Inside an extension: next filter (e.g. All / Text / Images / Files) |
+| <kbd>⇥</kbd> | In the main search: enter the selected item's extension (opens at full size). Inside an extension: next filter (e.g. All / Text / Images / Files) |
 | <kbd>esc</kbd> | Close the action menu → close the result or confirmation page → leave the extension → hide. In the clipboard it hides the panel directly |
 | <kbd>⌫</kbd> | With an empty input inside an extension: leave it |
 | <kbd>⌘,</kbd> | Settings |
@@ -189,7 +189,7 @@ Everything Helmp stores lives in one folder:
 ```
 ~/Library/Application Support/Helmp/
 ├── config.json          settings, including web search engines (no secrets)
-├── history.json         "Recent" on the home view, up to 30 entries
+├── history.json         recently run items (ranked higher in search), up to 30 entries
 ├── clipboard.sqlite     clipboard history
 ├── clipboard-images/    images copied to the clipboard
 ├── snippets.json        your snippets

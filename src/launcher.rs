@@ -3,6 +3,10 @@
 //! 720 × 520：顶部 60 搜索栏，底部 40 状态栏，中间三种视图之一——
 //! 列表 / 列表 + 详情 / 表单 + 详情。插件只给数据（`provider.rs`），这里负责全部渲染与按键。
 //!
+//! 根搜索（不在范围里、没有展示结果）是精简的一行（CARM-862，设计稿方向 A）：空输入时面板只有 60 高的
+//! 搜索栏，下方什么都不显示；打字后按结果向下长高（顶边不动），520 封顶，没有底栏和详情栏。
+//! 进入范围（Tab）或展示执行结果时恢复完整的 720 × 520。
+//!
 //! 按键：↑↓ 选择，↵ 主操作，⌘K 操作菜单，次级操作自带快捷键，⇥ 进入选中项的扩展 / 切换范围内的筛选，
 //! 范围内 ↑ 调出历史输入（如翻译过的原文），esc 依次关闭操作菜单 → 清掉结果 → 退出范围 → 隐藏面板。
 //!
@@ -33,7 +37,24 @@ use crate::provider::{
 use crate::providers::agents;
 use crate::style::{self, Palette};
 
-pub const PANEL_SIZE: Size<Pixels> = size(px(720.), px(520.));
+/// 面板创建时的尺寸：根搜索空输入时只有一行搜索栏（最高长到 `PANEL_MAX_HEIGHT`）。
+pub const COMPACT_SIZE: Size<Pixels> = size(px(720.), px(SEARCH_BAR_HEIGHT));
+const PANEL_MAX_HEIGHT: f32 = 520.;
+/// 根搜索的尺寸（设计稿方向 A「尺寸与行为说明」，单位 pt）。高度按这些数算出来，渲染也用同一组数，
+/// 两边不一致时列表会被截掉一截或下面空一截。
+const SEARCH_BAR_HEIGHT: f32 = 60.;
+const COMPACT_ROW_HEIGHT: f32 = 44.;
+const COMPACT_SECTION_HEIGHT: f32 = 26.;
+const COMPACT_LIST_TOP: f32 = 6.;
+const COMPACT_LIST_BOTTOM: f32 = 10.;
+const NO_RESULTS_HEIGHT: f32 = 52.;
+/// 列表超出 520 后，底部渐隐的高度。
+const COMPACT_FADE: f32 = 36.;
+/// ⌘K 菜单在根搜索里离面板下沿的距离（没有底栏）。
+const COMPACT_MENU_BOTTOM: f32 = 10.;
+/// 面板改高度的动画时长与步长（系统开了「减少动态效果」时直接跳）。
+const RESIZE_DURATION: Duration = Duration::from_millis(120);
+const RESIZE_FRAME: Duration = Duration::from_millis(8);
 const SIDE_WIDTH: Pixels = px(310.);
 const FORM_SIDE_PADDING: Pixels = px(20.);
 
@@ -349,6 +370,15 @@ pub struct Launcher {
     recall: Option<(Vec<String>, usize)>,
     /// 主结果文字的只读文本框（可选中复制），按文字缓存。
     result_text: Option<(String, Entity<TextareaState>)>,
+    /// `items` 是按哪个输入查出来的：刚打字、结果还没回来时不显示「没有结果」，高度也先不动。
+    items_query: String,
+    /// 面板当前要的高度（pt）和那时是不是根搜索的精简形态（见 `sync_panel_height`）。
+    panel_height: f32,
+    panel_compact: bool,
+    /// 正在进行的改高度动画；换目标时丢掉旧的（Task 被丢弃即取消）。
+    resize_task: Option<Task<()>>,
+    /// 这次唤起后有没有记过 `panel_expand`（每次唤起只记第一次出现结果）。
+    expand_reported: bool,
     _refresh: Task<()>,
     _subscriptions: Vec<Subscription>,
 }
@@ -369,6 +399,10 @@ impl Launcher {
                             gpui_kit::EntityInputHandler::marked_text_range(input, window, cx)
                         });
                         crate::trace::log(format!("input change {value:?} marked={marked:?}"));
+                        // 根搜索里输入法组字期间不搜（拼音字母会让结果和面板高度来回跳），上屏后再搜。
+                        if marked.is_some() && this.scope.is_none() {
+                            return;
+                        }
                         this.on_query_changed(value, window, cx);
                     }
                 }
@@ -463,6 +497,12 @@ impl Launcher {
             form_run: 0,
             recall: None,
             result_text: None,
+            items_query: String::new(),
+            // 先记成 0：创建窗口后去掉标题栏时 AppKit 会把 frame 改掉一点，第一次唤起时按 60 重新设一次。
+            panel_height: 0.,
+            panel_compact: true,
+            resize_task: None,
+            expand_reported: false,
             _refresh: refresh,
             _subscriptions: subscriptions,
         }
@@ -628,6 +668,7 @@ impl Launcher {
         // 为展示结果重新弹出不算「打开」：不换寄语。
         if allow_reset {
             self.greeting = crate::providers::plugins::greeting::for_this_open();
+            self.expand_reported = false;
         }
         if allow_reset && should_reset(hidden_for, reset_after(), executed) {
             crate::trace::log("reset query");
@@ -638,6 +679,7 @@ impl Launcher {
         }
         self.sync_language(window, cx);
         self.sync_placeholder(window, cx);
+        self.sync_panel_height(window, cx);
         crate::panel::show(window, cx);
         self.input.read(cx).focus_handle(cx).focus(window, cx);
         self.refresh(cx);
@@ -683,6 +725,8 @@ impl Launcher {
         self.form_menu_generation += 1;
         self.hidden_at = Some(Instant::now());
         crate::panel::hide(window);
+        // 收起后缩回一行：下次唤起多半是新的搜索，从一行开始；保留了输入的话唤起后再长回去。
+        self.sync_panel_height(window, cx);
         cx.notify();
     }
 
@@ -891,11 +935,14 @@ impl Launcher {
             .as_ref()
             .map(|active| (active.scope.id.clone(), active.filter_name().to_string()));
         let window_handle = self.window_handle;
+        let items_query = query.clone();
         cx.spawn(async move |this, cx: &mut AsyncApp| {
             let items = cx
                 .background_spawn(async move {
                     match scope {
                         Some((scope, filter)) => engine.query_scoped(&scope, &query, &filter),
+                        // 根搜索空输入只有一行搜索栏：不再出首页推荐（CARM-862）。
+                        None if query.trim().is_empty() => Vec::new(),
                         None => engine.query(&query),
                     }
                 })
@@ -917,7 +964,12 @@ impl Launcher {
                 // 后台刷新时尽量保持选中同一个结果；刚进入范围时选默认项（剪贴板跳过置顶的）。
                 let selected_id = this.items.get(this.selected).map(|item| item.id.clone());
                 let fresh = std::mem::take(&mut this.fresh_list);
+                if this.visible && this.scope.is_none() && !items.is_empty() && !this.expand_reported {
+                    this.expand_reported = true;
+                    crate::telemetry::panel_expanded(items.len());
+                }
                 this.items = items;
+                this.items_query = items_query;
                 this.selected =
                     selection_after_refresh(&this.items, selected_id.as_deref(), fresh);
                 // 结果一到就建表单状态（不等下一帧渲染）：输入即译的防抖从这里开始计时。
@@ -945,7 +997,79 @@ impl Launcher {
         self.items.get(self.selected)
     }
 
+    /// 根搜索的精简形态：不在范围里、也没有在展示执行结果（见模块说明）。
+    fn compact(&self) -> bool {
+        self.scope.is_none() && self.result.is_none()
+    }
+
+    /// 面板此刻该多高：精简形态按内容算（见 `compact_height`），否则是完整的 520。收起时一行。
+    fn wanted_height(&self) -> f32 {
+        if !self.visible {
+            return SEARCH_BAR_HEIGHT;
+        }
+        if !self.compact() {
+            return PANEL_MAX_HEIGHT;
+        }
+        let menu_rows = self.actions_open.then(|| self.menu_actions().len());
+        compact_height(
+            self.query.trim().is_empty(),
+            self.items_query == self.query,
+            section_count(&self.items),
+            self.items.len(),
+            menu_rows,
+            self.panel_height,
+        )
+    }
+
+    /// 让窗口高度跟上 `wanted_height`：根搜索里内容变化时做 120 ms ease-out 动画（「减少动态效果」时直接跳），
+    /// 进出范围直接跳。顶边不动（`panel::set_height`）。改 frame 要在窗口 update 之外做，所以放进前台异步任务。
+    fn sync_panel_height(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let target = self.wanted_height();
+        let compact = self.compact() || !self.visible;
+        if target == self.panel_height && compact == self.panel_compact {
+            return;
+        }
+        let animate = self.visible && compact && self.panel_compact && !crate::panel::reduce_motion();
+        self.panel_compact = compact;
+        if target == self.panel_height {
+            return;
+        }
+        self.panel_height = target;
+        if !(SEARCH_BAR_HEIGHT..=PANEL_MAX_HEIGHT).contains(&target) {
+            crate::telemetry::panel_resize_failed(&format!("目标高度越界：{target}"));
+            return;
+        }
+        let Some(ns_window) = crate::panel::ns_window(window) else {
+            crate::telemetry::panel_resize_failed("拿不到 NSWindow");
+            return;
+        };
+        let target = f64::from(target);
+        self.resize_task = Some(cx.spawn(async move |_, cx: &mut AsyncApp| {
+            if animate {
+                let from = ns_window.frame().size.height;
+                let start = Instant::now();
+                loop {
+                    let t = start.elapsed().as_secs_f64() / RESIZE_DURATION.as_secs_f64();
+                    if t >= 1.0 {
+                        break;
+                    }
+                    let height = from + (target - from) * crate::panel::ease_out(t);
+                    crate::panel::set_height(&ns_window, height.round());
+                    cx.background_executor().timer(RESIZE_FRAME).await;
+                }
+            }
+            let actual = crate::panel::set_height(&ns_window, target);
+            if (actual - target).abs() > 0.5 {
+                crate::telemetry::panel_resize_failed(&format!("要 {target}，实际 {actual}"));
+            }
+        }));
+    }
+
     fn layout(&self) -> Layout {
+        if self.compact() {
+            // 根搜索只有列表：不显示右侧详情栏（详情在扩展里看）。
+            return Layout::List;
+        }
         match self.selected_item() {
             Some(item) if item.form.is_some() => Layout::Form,
             _ if self.result.is_some() || self.items.iter().any(|item| item.detail.is_some()) => {
@@ -1661,12 +1785,9 @@ fn provider_of(id: &str) -> Option<&str> {
 /// 应用搜索插件的 id：它的索引没建完时，搜索框提示「正在建立应用索引…」。
 const APPS_PROVIDER: &str = "apps";
 
-/// 根视图（不在任何范围里）搜索框的占位文字。
+/// 根视图（不在任何范围里）搜索框的占位文字。Tab 进扩展由右侧的小键帽提示。
 fn root_placeholder() -> &'static str {
-    tr(
-        "搜索应用、Agent 会话、剪贴板、命令… · Tab 进入扩展",
-        "Search apps, agent sessions, clipboard, and commands… · Tab to open an extension",
-    )
+    tr("搜索或输入命令", "Search or type a command")
 }
 
 /// 搜索框占位文字：范围里用范围自己的提示；首页在应用索引建好之前说明正在建索引
@@ -1685,9 +1806,60 @@ fn placeholder_for(
     }
 }
 
-/// 首页「最近使用」的结果（平铺成图标）。
-fn is_recent(item: &Item) -> bool {
-    item.id.starts_with(RECENT_ID_PREFIX)
+/// 列表里有几个小节标题：和 `render_list` 一样，分组名变了、且不为空才起一个新小节。
+fn section_count(items: &[Item]) -> usize {
+    let mut last: Option<&str> = None;
+    let mut count = 0;
+    for item in items {
+        if last != Some(item.badge.as_str()) && !item.badge.is_empty() {
+            count += 1;
+        }
+        last = Some(item.badge.as_str());
+    }
+    count
+}
+
+/// 根搜索列表本身（不封顶）有多高：上下内边距 + 小节标题 + 结果行。
+fn compact_list_height(sections: usize, rows: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let (sections, rows) = (sections as f32, rows as f32);
+    COMPACT_LIST_TOP + sections * COMPACT_SECTION_HEIGHT + rows * COMPACT_ROW_HEIGHT + COMPACT_LIST_BOTTOM
+}
+
+/// ⌘K 菜单的高度：内边距 6×2、描边、标题行 28、每个动作 28（见 `render_actions_menu`）。
+fn actions_menu_height(rows: usize) -> f32 {
+    #[allow(clippy::cast_precision_loss)]
+    let rows = rows as f32;
+    12. + 2. + 28. + rows * 28.
+}
+
+/// 根搜索（精简形态）的面板高度（CARM-862）。
+/// - 空输入：只有搜索栏 60；
+/// - 刚打字、结果还没回来（`ready = false`）：先保持 `previous`，免得闪一下「没有结果」或先缩再长；
+/// - 没有结果：多一行 52 的提示；
+/// - 有结果：60 + 列表实际高度，520 封顶（超出后列表内部滚动）；
+/// - ⌘K 菜单开着（`menu_rows`）：至少要放得下菜单。
+fn compact_height(
+    query_blank: bool,
+    ready: bool,
+    sections: usize,
+    rows: usize,
+    menu_rows: Option<usize>,
+    previous: f32,
+) -> f32 {
+    let content = if query_blank {
+        SEARCH_BAR_HEIGHT
+    } else if !ready {
+        previous
+    } else if rows == 0 {
+        SEARCH_BAR_HEIGHT + NO_RESULTS_HEIGHT
+    } else {
+        SEARCH_BAR_HEIGHT + compact_list_height(sections, rows)
+    };
+    let menu = menu_rows.map_or(0., |rows| {
+        SEARCH_BAR_HEIGHT + actions_menu_height(rows) + COMPACT_MENU_BOTTOM * 2.
+    });
+    content.max(menu).clamp(SEARCH_BAR_HEIGHT, PANEL_MAX_HEIGHT)
 }
 
 fn kbd(text: impl Into<SharedString>, pal: &Palette, on_selection: bool) -> Div {
@@ -2081,6 +2253,7 @@ impl Launcher {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let on = ix == self.selected;
+        let compact = self.compact();
         let mut accessories = div()
             .flex()
             .flex_none()
@@ -2088,7 +2261,26 @@ impl Launcher {
             .gap(px(6.))
             .ml_auto()
             .pl(px(8.));
-        for accessory in &item.accessories {
+        // 根搜索没有底栏：选中行右侧直接写回车做什么、有操作时带 ⌘K。
+        let hints = compact && on;
+        if hints {
+            accessories = accessories.text_size(px(12.)).text_color(pal.selection_muted);
+            if self.running {
+                accessories = accessories.child(tr("正在运行…", "Running…"));
+            } else {
+                let primary = if item.action_title.is_empty() {
+                    tr("运行", "Run").to_string()
+                } else {
+                    item.action_title.clone()
+                };
+                accessories = accessories
+                    .child(div().flex().items_center().gap(px(4.)).child(primary).child(kbd("↵", pal, true)));
+                if !item.actions.is_empty() {
+                    accessories = accessories.child(kbd("⌘K", pal, true));
+                }
+            }
+        }
+        for accessory in item.accessories.iter().filter(|_| !hints) {
             accessories = accessories.child(match accessory {
                 Accessory::Text(text) => div()
                     .text_size(px(12.))
@@ -2113,12 +2305,13 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(10.))
-            .min_h(px(if two_line { 48. } else { 44. }))
+            // 根搜索：固定 44 一行（面板高度按行数算），副标题跟在标题后面。
+            .when(compact, |row| row.h(px(COMPACT_ROW_HEIGHT)))
+            .when(!compact, |row| row.min_h(px(if two_line { 48. } else { 44. })).py(px(4.)))
             // 结果列表是可滚动的纵向 flex：不禁止收缩的话，结果一多每行就被压扁到 min_h，
             // 行高和结果少时不一样，副标题也贴着下沿。
             .flex_none()
             .px(px(10.))
-            .py(px(4.))
             .rounded(px(10.))
             .when(on, |row| row.bg(pal.selection).text_color(pal.selection_fg))
             .when(!on, |row| {
@@ -2162,11 +2355,40 @@ impl Launcher {
                         spread_radius: px(1.),
                         inset: false,
                     }])
-                    .child(icon_element(&item.icon, px(28.), pal))
+                    .child(icon_element(&item.icon, px(if compact { 26. } else { 28. }), pal))
                     .into_any_element(),
-                _ => icon_element(&item.icon, px(28.), pal),
+                _ => icon_element(&item.icon, px(if compact { 26. } else { 28. }), pal),
             })
-            .child(
+            .when(compact, |row| {
+                row.child(
+                    div()
+                        .flex()
+                        .items_baseline()
+                        .gap(px(10.))
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .flex_none()
+                                .max_w(px(360.))
+                                .truncate()
+                                .text_size(px(15.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(item.title.clone()),
+                        )
+                        .when(two_line, |line| {
+                            line.child(
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(13.))
+                                    .text_color(if on { pal.selection_muted } else { pal.muted })
+                                    .child(item.subtitle.clone()),
+                            )
+                        }),
+                )
+            })
+            .when(!compact, |row| row.child(
                 div()
                     .flex()
                     .flex_col()
@@ -2188,7 +2410,7 @@ impl Launcher {
                                 .child(item.subtitle.clone()),
                         )
                     }),
-            )
+            ))
             .child(accessories)
             // 单击只选中（右侧看详情），双击 = 回车，执行主操作。剪贴板条目的主操作是「粘贴」：
             // 写回剪贴板、收起面板把焦点还给原来的 App，再替用户按 ⌘V（关了自动粘贴或没有辅助功能权限时
@@ -2204,48 +2426,27 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn render_tiles(
-        &self,
-        items: &[(usize, &Item)],
-        pal: &Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .flex()
-            .flex_none()
-            .gap(px(6.))
-            .px(px(4.))
-            .children(items.iter().map(|(ix, item)| {
-                let ix = *ix;
-                let on = ix == self.selected;
-                div()
-                    .id(ElementId::Name(item.id.clone().into()))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(6.))
-                    .w(px(104.))
-                    .pt(px(8.))
-                    .pb(px(6.))
-                    .rounded(px(12.))
-                    .text_size(px(12.))
-                    .when(on, |tile| {
-                        tile.bg(pal.selection).text_color(pal.selection_fg)
-                    })
-                    .when(!on, |tile| {
-                        tile.text_color(pal.fg).hover(|tile| tile.bg(pal.key_bg))
-                    })
-                    .child(icon_element(&item.icon, px(44.), pal))
-                    .child(div().max_w(px(96.)).truncate().child(item.title.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.selected = ix;
-                        this.execute_selected(window, cx);
-                    }))
-            }))
-            .into_any_element()
-    }
-
     fn render_list(&mut self, pal: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        let compact = self.compact();
+        if compact && self.items.is_empty() {
+            // 根搜索：空输入、或刚打字结果还没回来时下面什么都不显示；查完确实没有才提示一行。
+            if self.query.trim().is_empty() || self.items_query != self.query {
+                return div().into_any_element();
+            }
+            return div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(NO_RESULTS_HEIGHT))
+                .px(px(20.))
+                .text_size(px(13.))
+                .text_color(pal.muted)
+                .child(tr(
+                    "没有结果 · 按 Tab 可在扩展里继续",
+                    "No results · Press Tab to continue in an extension",
+                ))
+                .into_any_element();
+        }
         if self.items.is_empty() {
             let text = if self.query.trim().is_empty() && self.scope.is_none() {
                 tr("输入以搜索", "Type to search")
@@ -2278,8 +2479,8 @@ impl Launcher {
                         .items_center()
                         .justify_between()
                         .px(px(12.))
-                        .pt(px(10.))
-                        .pb(px(4.))
+                        .when(compact, |heading| heading.h(px(COMPACT_SECTION_HEIGHT)))
+                        .when(!compact, |heading| heading.pt(px(10.)).pb(px(4.)))
                         .text_size(px(12.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(pal.muted)
@@ -2317,36 +2518,55 @@ impl Launcher {
                 );
             }
             last_badge = Some(item.badge.as_str());
-            if is_recent(item) {
-                // 「最近使用」平铺成图标。按 id 认而不按分组名认：分组名随语言变。
-                let start = i;
-                while i < items.len() && is_recent(&items[i].1) {
-                    row_children[items[i].0] = children.len();
-                    i += 1;
-                }
-                let group: Vec<(usize, &Item)> = items[start..i]
-                    .iter()
-                    .map(|(ix, item)| (*ix, item))
-                    .collect();
-                children.push(self.render_tiles(&group, pal, cx));
-                continue;
-            }
             row_children[*ix] = children.len();
             children.push(self.render_row(*ix, item, pal, cx));
             i += 1;
         }
         self.row_children = row_children;
-        div()
+        let list = div()
             .id("results")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
             .px(px(8.))
-            .py(px(4.))
+            .when(compact, |list| {
+                list.pt(px(COMPACT_LIST_TOP)).pb(px(COMPACT_LIST_BOTTOM))
+            })
+            .when(!compact, |list| list.py(px(4.)))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .children(children)
+            .children(children);
+        let overflows = compact
+            && SEARCH_BAR_HEIGHT
+                + compact_list_height(section_count(&self.items), self.items.len())
+                > PANEL_MAX_HEIGHT;
+        if !overflows {
+            return list.into_any_element();
+        }
+        // 根搜索到 520 封顶后列表在里面滚动：底部渐隐，提示下面还有。
+        // 渐隐到接近不透明的面板底色：半透明的面板色压在文字上只能淡化一半，看不出「下面还有」。
+        let fade = |a: f32| Hsla { a: a * 0.92, ..pal.panel };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .child(list)
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(COMPACT_FADE))
+                    .bg(linear_gradient(
+                        180.,
+                        linear_color_stop(fade(0.), 0.),
+                        linear_color_stop(fade(1.), 1.),
+                    )),
+            )
             .into_any_element()
     }
 
@@ -2641,7 +2861,8 @@ impl Launcher {
         let mut menu = div()
             .absolute()
             .right(px(10.))
-            .bottom(px(46.))
+            // 根搜索没有底栏，菜单贴着面板下沿；面板高度会为它让出空间（见 `compact_height`）。
+            .bottom(px(if self.compact() { COMPACT_MENU_BOTTOM } else { 46. }))
             .w(px(260.))
             .p(px(6.))
             .rounded(px(14.))
@@ -2686,22 +2907,25 @@ impl Launcher {
     }
 
     fn render_search_bar(&self, pal: &Palette, cx: &mut Context<Self>) -> AnyElement {
+        // 根搜索：图标和字号 22（设计稿方向 A）；分隔线只在下面有内容时出现。范围里沿用原来的 20。
+        let root = self.scope.is_none();
+        let text_size = px(if root { 22. } else { 20. });
+        let separated = !self.compact() || self.panel_height > SEARCH_BAR_HEIGHT;
         let mut bar = div()
             .relative()
             .flex()
             .flex_none()
             .items_center()
             .gap(px(12.))
-            .h(px(60.))
+            .h(px(SEARCH_BAR_HEIGHT))
             .px(px(20.))
-            .border_b_1()
-            .border_color(pal.separator)
+            .when(separated, |bar| bar.border_b_1().border_color(pal.separator))
             .children(theme_banner(pal))
             .child(
                 gpui_kit::component::Icon::empty()
                     .path("icons/search.svg")
                     .text_color(pal.muted)
-                    .size(px(20.)),
+                    .size(text_size),
             );
         if let Some(active) = &self.scope {
             let (bg, fg) = style::scope_colors(active.scope.tint, pal.dark);
@@ -2723,9 +2947,26 @@ impl Launcher {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(20.))
+                .text_size(text_size)
                 .child(Input::new(&self.input).appearance(false)),
         );
+        if root && self.input.read(cx).value().is_empty() {
+            // 空的根搜索只剩一行：用小键帽提示 Tab 能进扩展（占位文字里不再写这句）。
+            bar = bar.child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(22.))
+                    .px(px(7.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(pal.separator)
+                    .text_size(px(11.))
+                    .text_color(pal.muted)
+                    .child(tr("Tab 扩展", "Tab Extensions")),
+            );
+        }
         if let Some(active) = &self.scope
             && active.scope.filters.len() > 1
         {
@@ -2860,6 +3101,7 @@ impl Render for Launcher {
         self.sync_completion_view();
         let pal = style::palette(window);
         let layout = self.layout();
+        self.sync_panel_height(window, cx);
 
         let body = match layout {
             Layout::List => {
@@ -2913,7 +3155,8 @@ impl Render for Launcher {
             .overflow_hidden()
             .child(self.render_search_bar(&pal, cx))
             .child(body)
-            .child(self.render_footer(&pal))
+            // 根搜索不显示底栏（设计稿方向 A）；扩展里保留。
+            .when(!self.compact(), |root| root.child(self.render_footer(&pal)))
             .when(self.actions_open, |root| {
                 root.child(self.render_actions_menu(&pal))
             })
@@ -2928,6 +3171,7 @@ mod tests {
     use super::{
         Deactivated, Escape, RESHOW_GRACE, ViewedCompletions, end_position, on_deactivated,
         on_escape, placeholder_for, provider_of, selection_after_refresh, should_reset,
+        compact_height, section_count, NO_RESULTS_HEIGHT, PANEL_MAX_HEIGHT, SEARCH_BAR_HEIGHT,
     };
     use crate::provider::Item;
 
@@ -3063,10 +3307,8 @@ mod tests {
     fn placeholder_explains_the_current_state() {
         // 刚启动时搜不到应用是因为索引还没建完：不说明，用户会以为坏了。
         assert_eq!(placeholder_for(None, false, None), "正在建立应用索引…");
-        // 首页提示能搜什么，以及 Tab 能进入扩展（否则这个功能没人知道）。
-        let home = placeholder_for(None, true, None);
-        assert!(home.starts_with("搜索应用、Agent 会话、剪贴板、命令…"), "{home}");
-        assert!(home.contains("Tab 进入扩展"), "{home}");
+        // 根搜索只剩一行（CARM-862）：占位文字短到一眼看完；Tab 进扩展改由右侧的小键帽提示。
+        assert_eq!(placeholder_for(None, true, None), "搜索或输入命令");
         // 进入范围后提示这个范围能做什么，与索引状态无关。
         assert_eq!(
             placeholder_for(Some("输入要翻译的文字"), false, None),
@@ -3074,7 +3316,7 @@ mod tests {
         );
         crate::i18n::with_lang(crate::i18n::Lang::En, || {
             assert_eq!(placeholder_for(None, false, None), "Indexing apps…");
-            assert!(placeholder_for(None, true, None).contains("Tab to open an extension"));
+            assert_eq!(placeholder_for(None, true, None), "Search or type a command");
         });
     }
 
@@ -3091,6 +3333,45 @@ mod tests {
             "输入要翻译的文字"
         );
         assert_eq!(placeholder_for(None, false, greeting), "正在建立应用索引…");
+    }
+
+    #[test]
+    fn root_search_is_one_line_until_there_is_something_to_show() {
+        // CARM-862：唤起时只有一行搜索栏，不再摆首页推荐；有了结果才往下长。
+        let h = |blank, ready, sections, rows| compact_height(blank, ready, sections, rows, None, 200.);
+        assert_eq!(h(true, true, 0, 0), SEARCH_BAR_HEIGHT);
+        // 删空：收回一行，哪怕上一批结果还在列表里。
+        assert_eq!(h(true, true, 2, 5), SEARCH_BAR_HEIGHT);
+        // 刚打字、结果还没回来：保持原高度，不先闪「没有结果」再长回去。
+        assert_eq!(h(false, false, 0, 0), 200.);
+        // 查完确实没有：只多一行提示。
+        assert_eq!(h(false, true, 0, 0), SEARCH_BAR_HEIGHT + NO_RESULTS_HEIGHT);
+    }
+
+    #[test]
+    fn root_search_height_follows_the_rows_and_caps_at_520() {
+        // 设计稿「少量结果」：最佳匹配 1 行 + 应用 2 行 = 60 + 6 + 2×26 + 3×44 + 10 = 260。
+        // 算错了列表就会被截掉一截，或者下面空出一截。
+        assert_eq!(compact_height(false, true, 2, 3, None, 60.), 260.);
+        // 结果多：520 封顶，列表在里面滚动。
+        assert_eq!(compact_height(false, true, 5, 30, None, 60.), PANEL_MAX_HEIGHT);
+        // ⌘K 菜单开着：面板至少要放得下菜单（3 个动作 = 60 + 126 + 20），否则菜单被裁掉。
+        assert_eq!(compact_height(false, true, 1, 1, Some(3), 60.), 206.);
+        assert_eq!(compact_height(false, true, 1, 1, Some(30), 60.), PANEL_MAX_HEIGHT);
+    }
+
+    #[test]
+    fn section_count_matches_the_headings_the_list_draws() {
+        // 高度按小节标题数算：和渲染时起标题的规则（分组名变了且不为空）不一致，高度就对不上。
+        let item = |badge: &str| Item {
+            badge: badge.into(),
+            ..Item::blank()
+        };
+        assert_eq!(section_count(&[]), 0);
+        assert_eq!(
+            section_count(&[item("应用"), item("应用"), item("命令"), item(""), item("命令")]),
+            3
+        );
     }
 
     #[test]

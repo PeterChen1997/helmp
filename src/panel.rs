@@ -4,10 +4,12 @@
 //!   （见 [`make_activating`]）：唤起时激活 Helmp，中文等输入法才能组字；收起时把前台还给唤起前的 App
 //!   （[`restore_previous_app`]），粘贴类动作发 ⌘V 前会等焦点回去。回归检查：script/ime-check.sh。
 //! - 毛玻璃：GPUI 的 Blurred 背景做不出圆角，这里在 GPUI 的视图下面垫一层
-//!   `NSVisualEffectView`（材质 popover，跟随系统明暗），用圆角遮罩图裁成设计稿的 24 px 圆角，
+//!   `NSVisualEffectView`（材质 popover，跟随系统明暗），用圆角遮罩图裁成设计稿的 26 pt 圆角，
 //!   窗口本身透明、阴影跟随遮罩形状。GPUI 只画半透明的内容层。
 //! - 定位：每次显示前按 `config.general.panel_screen` 选屏（鼠标所在屏或主屏），
 //!   水平居中、顶边落在可见区域自上而下 1/4 处（类 Spotlight）。坐标换算是纯函数，见测试。
+//! - 高度：根搜索空输入时只有一行搜索栏，有结果时向下长高（CARM-862）。改高度时顶边不动，
+//!   见 [`frame_keeping_top`] / [`set_height`]；毛玻璃视图随窗口自动拉伸。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,8 +28,8 @@ use objc2_foundation::{NSEdgeInsets, NSPoint, NSRect, NSSize};
 use crate::config::PanelScreen;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-/// 面板圆角，与设计稿一致。
-pub const CORNER_RADIUS: f64 = 24.0;
+/// 面板圆角，与设计稿一致（一行时 60 高、圆角 26，看起来近似胶囊）。
+pub const CORNER_RADIUS: f64 = 26.0;
 
 /// 把面板窗口改成圆角毛玻璃。在窗口创建后调用一次。
 pub fn install_glass(window: &Window) {
@@ -586,6 +588,38 @@ pub fn panel_origin(visible: NSRect, size: NSSize) -> NSPoint {
     NSPoint::new(x.round(), y.round())
 }
 
+/// 改高度后的窗口 frame：宽度和顶边不动，只往下长 / 往上收（AppKit 坐标原点在左下，y 向上）。
+pub fn frame_keeping_top(frame: NSRect, height: f64) -> NSRect {
+    let top = frame.origin.y + frame.size.height;
+    NSRect::new(
+        NSPoint::new(frame.origin.x, top - height),
+        NSSize::new(frame.size.width, height),
+    )
+}
+
+/// 高度动画的缓动：ease-out（三次方），`t` 在 0..=1。
+pub fn ease_out(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
+}
+
+/// 系统设置里开了「减少动态效果」：面板改高度不做动画，直接跳。
+pub fn reduce_motion() -> bool {
+    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+}
+
+/// 把面板改成 `height` 高，顶边不动。返回改完后的实际高度。
+///
+/// 不能在 GPUI 的窗口 update 里调用：改 frame 会同步触发 GPUI 的 resize 回调，回调要再借一次 App
+/// （GPUI 自己的 `Window::resize` 也是排到下一轮主线程任务里做的）。调用方在前台异步任务里调用。
+pub fn set_height(ns_window: &NSWindow, height: f64) -> f64 {
+    let frame = frame_keeping_top(ns_window.frame(), height);
+    ns_window.setFrame_display(frame, ns_window.isVisible());
+    // 阴影跟着圆角遮罩形状走，尺寸变了要重新算。
+    ns_window.invalidateShadow();
+    ns_window.frame().size.height
+}
+
 /// 把面板此刻的画面存成 PNG（图形自检用它截 README 配图）。
 ///
 /// 系统截图接口（CGWindowListCreateImage / ScreenCaptureKit）连自己的窗口都要屏幕录制权限，
@@ -716,6 +750,30 @@ mod tests {
         assert!(receives_keys(true, false, true, false));
         // 非激活面板不是 key 时仍然没有键盘（锁屏时就是这样）。
         assert!(!receives_keys(false, false, true, false));
+    }
+
+    #[test]
+    fn growing_keeps_the_top_edge_still() {
+        // 打字时面板只往下长：顶边一动，搜索框就跟着跳，用户正在打字的位置会挪走。
+        let frame = rect(396.0, 648.0, 720.0, 60.0);
+        let grown = frame_keeping_top(frame, 520.0);
+        assert_eq!(grown.origin.y + grown.size.height, 708.0);
+        assert_eq!(grown.origin.x, 396.0);
+        assert_eq!(grown.size.width, 720.0);
+        assert_eq!(grown.size.height, 520.0);
+        // 收回一行：同样是底边往上收，顶边不动。
+        let shrunk = frame_keeping_top(grown, 60.0);
+        assert_eq!(shrunk, frame);
+    }
+
+    #[test]
+    fn height_animation_eases_out_and_lands_exactly() {
+        // 120 ms 的 ease-out：一开始就明显在动（跟手），结尾慢下来，终点不能差一点点（会留下一条缝）。
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+        assert!(ease_out(0.25) > 0.5, "前 1/4 时间应走完一半以上");
+        assert_eq!(ease_out(2.0), 1.0);
+        assert_eq!(ease_out(-1.0), 0.0);
     }
 
     #[test]

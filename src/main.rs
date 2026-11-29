@@ -36,7 +36,7 @@ use gpui_kit::assets::AllAssets;
 use gpui_kit::*;
 
 use engine::Engine;
-use launcher::{Launcher, LauncherHandle, PANEL_SIZE};
+use launcher::{COMPACT_SIZE, Launcher, LauncherHandle};
 
 fn main() {
     // 先定语言：CLI 输出与图形界面都按它取文案。
@@ -70,7 +70,7 @@ fn run_gui(engine: Engine) {
             cx.set_activation_policy(ActivationPolicy::Accessory);
             gpui_kit::init(cx);
 
-            let bounds = Bounds::centered(None, PANEL_SIZE, cx);
+            let bounds = Bounds::centered(None, COMPACT_SIZE, cx);
             let options = WindowOptions {
                 kind: WindowKind::PopUp,
                 titlebar: None,

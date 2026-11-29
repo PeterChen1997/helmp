@@ -184,6 +184,31 @@ fn note_size_bucket(width: f64) -> &'static str {
     }
 }
 
+/// 这次唤起后根搜索第一次出现结果（CARM-862，面板从一行长高）：Umami 记 `panel_expand`，
+/// 只带结果数档位（`1-3` / `4-8` / `9+`），不带搜索词。
+pub fn panel_expanded(results: usize) {
+    track("panel_expand", json!({ "results": results_bucket(results) }));
+}
+
+fn results_bucket(results: usize) -> &'static str {
+    match results {
+        0..=3 => "1-3",
+        4..=8 => "4-8",
+        _ => "9+",
+    }
+}
+
+/// 面板改高度失败或尺寸异常（CARM-862）：Sentry 记 `panel.resize`，只带期望高度和实际高度。
+/// 一次运行最多报 10 次（同一台机器上出问题时每次打字都会触发）。
+pub fn panel_resize_failed(detail: &str) {
+    static REPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    eprintln!("helmp: 面板改高度失败：{detail}");
+    if REPORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 10 {
+        return;
+    }
+    report_at("panel.resize", &anyhow::anyhow!("面板改高度失败：{detail}"), sentry::Level::Warning);
+}
+
 /// 面板唤起后没拿到键盘（CARM-340，见 `panel::verify_focus`）：Sentry 记 `panel.not_key`，Umami 记 `panel_focus_fallback`。
 /// 只带核对结果、范围 id 和焦点状态（key / 激活 / 前台 App 的 bundle id），不带搜索词与剪贴板内容。
 /// 一次运行最多报 20 次，免得某台机器上每次唤起都被拒时刷屏。级别见 [`panel_focus_level`]。
@@ -593,6 +618,17 @@ mod tests {
         assert_eq!(duration_bucket(299), "1-5m");
         assert_eq!(duration_bucket(300), "5-30m");
         assert_eq!(duration_bucket(1800), "30m+");
+    }
+
+    #[test]
+    fn panel_expand_only_sends_a_result_count_bucket() {
+        // 只看「展开后一般有几条结果」，不能发精确条数去拼凑用户搜了什么；档位边界与设计稿一致。
+        assert_eq!(results_bucket(1), "1-3");
+        assert_eq!(results_bucket(3), "1-3");
+        assert_eq!(results_bucket(4), "4-8");
+        assert_eq!(results_bucket(8), "4-8");
+        assert_eq!(results_bucket(9), "9+");
+        assert_eq!(results_bucket(500), "9+");
     }
 
     #[test]
