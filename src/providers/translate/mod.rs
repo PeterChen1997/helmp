@@ -9,7 +9,7 @@
 //! - 出错（没配模型、Key 无效、超时、限流……）用人话说明，并给「打开设置」（可重试的错误还有「重试」）。
 //! - 历史：最近的翻译留在内存里；范围内按 ↑ 调出原文，命中历史时直接显示、不再调用模型。
 //! - 取词：全局快捷键唤起时，面板显示之前先读前台 App 的选中文字（见 `models::selection`：
-//!   AX 优先，读不到再模拟 ⌘C 并还原剪贴板）。
+//!   AX 优先，读不到再模拟 ⌘C 并还原剪贴板）。普通唤起后再进翻译的，用唤起时预取的那份。
 //! - 首页「快捷命令」里有「翻译」入口；全局搜索 `翻译` / `fy` / `translate` 也能找到它。
 
 use std::collections::VecDeque;
@@ -70,6 +70,20 @@ struct Record {
 
 type History = Arc<Mutex<VecDeque<Record>>>;
 
+/// 进入翻译范围时的原文来源。每次进入都重新定：上一次的选中文字不能带到这一次。
+/// - 面板还没显示（翻译专用快捷键）：现场取，AX 读不到可以模拟 ⌘C。
+/// - 面板已显示（唤起后打 `fy ` / Tab 进来）：用这次唤起时预取的；没预取过才现场取（此时只能用 AX）。
+fn entering_selection(
+    app_in_front: bool,
+    prefetched: Option<Option<String>>,
+    capture: impl FnOnce(bool) -> Option<String>,
+) -> Option<String> {
+    match prefetched {
+        Some(text) if !app_in_front => text,
+        _ => capture(app_in_front),
+    }
+}
+
 #[derive(Default)]
 pub struct Translate {
     /// 进入范围前取到的选中文字（`will_enter`）。
@@ -98,9 +112,11 @@ impl Provider for Translate {
     }
 
     fn will_enter(&self, app_in_front: bool) {
-        // 每次进入都重新取：上一次的选中文字不能带到这一次。
-        let text = models::capture_selection(app_in_front);
-        *self.captured.lock().expect("translate selection poisoned") = text;
+        *self.captured.lock().expect("translate selection poisoned") = entering_selection(
+            app_in_front,
+            models::take_prefetched_selection(),
+            models::capture_selection,
+        );
     }
 
     fn recall(&self) -> Vec<String> {
@@ -935,6 +951,37 @@ mod tests {
         let form = item.form.unwrap();
         assert_eq!(form.fields[0].label, "原文 · 来自选中文字");
         assert_eq!(form.fields[0].value, "选中的文字");
+    }
+
+    #[test]
+    fn entering_after_open_reuses_prefetched_selection() {
+        // 用户反馈：选中文字 → 普通快捷键唤起 → 打 `fy ` 进翻译，原文是空的。面板已显示时现场取词
+        // 不能模拟 ⌘C（按键会落到面板上），所以必须用唤起时预取的那份，而不是再取一次。
+        let never = |_: bool| -> Option<String> { panic!("有预取结果时不应再现场取词") };
+        assert_eq!(
+            entering_selection(false, Some(Some("选中的文字".into())), never).as_deref(),
+            Some("选中的文字")
+        );
+        // 预取过、没选中：原文就是空的，不能拿别的东西填。
+        assert_eq!(entering_selection(false, Some(None), never), None);
+        // 这次唤起没预取（如菜单栏打开后又收起过）：退回现场取，且只能用 AX。
+        assert_eq!(
+            entering_selection(false, None, |allow_copy| {
+                assert!(!allow_copy, "面板已显示，不能模拟 ⌘C");
+                Some("ax".into())
+            })
+            .as_deref(),
+            Some("ax")
+        );
+        // 翻译专用快捷键直接唤起（面板还没显示）：现场取、允许 ⌘C，旧路径不变；残留的预取不算数。
+        assert_eq!(
+            entering_selection(true, Some(Some("旧的".into())), |allow_copy| {
+                assert!(allow_copy);
+                Some("现场".into())
+            })
+            .as_deref(),
+            Some("现场")
+        );
     }
 
     #[test]

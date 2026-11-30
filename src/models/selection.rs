@@ -10,8 +10,15 @@
 //!   `menuBarOwningApplication` 仍是用户刚才所在的应用，所以从它取，而不是 system-wide 的焦点
 //!   （那会是 Helmp 自己的输入框）。模拟 ⌘C 只能在面板显示之前做，否则按键会落到面板上。
 //! - 每次 AX 调用最多等 `TIMEOUT`，卡死的应用不会拖住线程。
+//! - 预取（[`prefetch`]）：普通快捷键唤起面板时还不知道用户要不要翻译，但之后再进翻译范围时面板已经显示，
+//!   只剩 AX 一条路（Chrome 等就取不到）。所以唤起前先取一次存起来，只属于这一次唤起：进翻译时
+//!   [`take_prefetched`] 取走，面板收起时 [`discard_prefetched`] 丢掉，不会串到下一次。
+//!   需要模拟 ⌘C 时按键在面板显示前发出，等剪贴板、读字、还原放到后台线程，不拖慢面板弹出。
 
 use std::ffi::c_void;
+use std::sync::Mutex;
+use std::sync::mpsc;
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -140,16 +147,114 @@ pub fn capture(allow_copy: bool) -> Option<String> {
     match ax_selection() {
         Ax::Text(text) => Some(text),
         Ax::Empty => None,
-        Ax::Unsupported if allow_copy => autoreleasepool(|_| {
-            let _paused = crate::providers::clipboard::pause_recording(COPY_WAIT * 3);
-            copy_selection(
-                &NSPasteboard::generalPasteboard(),
-                crate::providers::clipboard::macos::send_copy,
-                COPY_WAIT,
-            )
-        }),
+        Ax::Unsupported if allow_copy => copy_with(|| ()),
         Ax::Unsupported => None,
     }
+}
+
+/// 模拟 ⌘C 取词的完整流程（暂停剪贴板历史 → 拍快照 → 发键 → 等 → 读 → 还原）。
+/// `sent` 在按键发出（或发送失败）之后立刻被调用。整个过程持有 `COPY_LOCK`：两次取词交叠时，
+/// 后一次的快照会拍到前一次复制进去、还没还原的选中文字，再「还原」成它——用户的剪贴板就丢了。
+fn copy_with(sent: impl FnOnce()) -> Option<String> {
+    static COPY_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = COPY_LOCK.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    autoreleasepool(|_| {
+        let _paused = crate::providers::clipboard::pause_recording(COPY_WAIT * 3);
+        let mut sent = Some(sent);
+        copy_selection(
+            &NSPasteboard::generalPasteboard(),
+            || {
+                let result = crate::providers::clipboard::macos::send_copy();
+                if let Some(sent) = sent.take() {
+                    sent();
+                }
+                result
+            },
+            COPY_WAIT,
+        )
+    })
+}
+
+/// 一次唤起预取到的选中文字。
+enum Prefetch {
+    Ready(Option<String>),
+    /// ⌘C 已发出，后台线程在等剪贴板、读字、还原。
+    Copying(JoinHandle<Option<String>>),
+}
+
+impl Prefetch {
+    fn resolve(self) -> Option<String> {
+        match self {
+            Prefetch::Ready(text) => text,
+            Prefetch::Copying(handle) => handle.join().unwrap_or_else(|_| {
+                eprintln!("helmp: 预取选中文字的线程崩溃了");
+                None
+            }),
+        }
+    }
+}
+
+/// 只装一次唤起的预取结果；取走即空。
+struct Slot(Mutex<Option<Prefetch>>);
+
+impl Slot {
+    const fn new() -> Self {
+        Self(Mutex::new(None))
+    }
+
+    fn put(&self, prefetch: Prefetch) {
+        *self.0.lock().expect("prefetched selection poisoned") = Some(prefetch);
+    }
+
+    /// `None`：这次唤起没有预取；`Some(None)`：预取过，没有选中文字。
+    fn take(&self) -> Option<Option<String>> {
+        let prefetch = self.0.lock().expect("prefetched selection poisoned").take();
+        prefetch.map(Prefetch::resolve)
+    }
+
+    fn discard(&self) {
+        // 后台线程不用等：它自己会把剪贴板还原完，结果没人要了。
+        self.0.lock().expect("prefetched selection poisoned").take();
+    }
+}
+
+static PREFETCHED: Slot = Slot::new();
+
+/// 面板显示之前（用户的 App 还在前台）预取选中文字，供这次唤起里稍后进入的翻译用。
+/// AX 读到就直接存；AX 不支持时在这里发出 ⌘C（按键必须落在用户的 App 上），其余的放到后台线程。
+pub fn prefetch() {
+    // SAFETY: 无参数的只读查询，不弹框。
+    let prefetch = if !unsafe { AXIsProcessTrusted() } {
+        Prefetch::Ready(None)
+    } else {
+        match ax_selection() {
+            Ax::Text(text) => Prefetch::Ready(Some(text)),
+            Ax::Empty => Prefetch::Ready(None),
+            Ax::Unsupported => {
+                let (tx, rx) = mpsc::channel();
+                let handle = std::thread::spawn(move || {
+                    copy_with(move || {
+                        let _ = tx.send(());
+                    })
+                });
+                // 等按键真正发出再返回，之后才轮到面板显示、抢走焦点。发键本身是毫秒级的；
+                // 前台迟迟等不到时 send_copy 自己有上限（失败也会立刻通知）。
+                let _ = rx.recv();
+                Prefetch::Copying(handle)
+            }
+        }
+    };
+    PREFETCHED.put(prefetch);
+}
+
+/// 取走这次唤起预取的结果（见 [`Slot::take`]）。⌘C 还在等剪贴板时最多等它 `COPY_WAIT` 左右。
+pub fn take_prefetched() -> Option<Option<String>> {
+    PREFETCHED.take()
+}
+
+/// 面板收起：这次唤起的预取作废。
+pub fn discard_prefetched() {
+    PREFETCHED.discard();
 }
 
 /// 剪贴板快照：每个 item 的每种类型及其数据。
@@ -320,6 +425,33 @@ mod tests {
         );
         assert_eq!(got.as_deref(), Some("selected"));
         assert_eq!(pb.0.stringForType(string_type()), None);
+    }
+
+    #[test]
+    fn prefetch_belongs_to_one_open() {
+        // 唤起时预取的选中文字只给这一次：进翻译取走后就没了，收起面板也要丢掉，
+        // 否则下次唤起（这次什么都没选）会把上次的选中文字当原文填进来。
+        let slot = Slot::new();
+        assert_eq!(slot.take(), None, "没预取过要和「预取过、没选中」区分开");
+        slot.put(Prefetch::Ready(Some("选中的".into())));
+        assert_eq!(slot.take(), Some(Some("选中的".into())));
+        assert_eq!(slot.take(), None);
+        slot.put(Prefetch::Ready(Some("上一次的".into())));
+        slot.discard();
+        assert_eq!(slot.take(), None);
+        slot.put(Prefetch::Ready(None));
+        assert_eq!(slot.take(), Some(None));
+    }
+
+    #[test]
+    fn prefetch_waits_for_background_copy() {
+        // Chrome 等要靠 ⌘C 取词：后台线程还在等剪贴板时用户就进了翻译，要等它的结果，不能当成没选中。
+        let slot = Slot::new();
+        slot.put(Prefetch::Copying(std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(50));
+            Some("copied".into())
+        })));
+        assert_eq!(slot.take(), Some(Some("copied".into())));
     }
 
     #[test]

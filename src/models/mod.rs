@@ -6,6 +6,7 @@
 //! - `list_models` / `filter_models`：列出服务商模型，再按设置页输入筛选。
 //! - `api_key` / `set_api_key` / `delete_api_key`：钥匙串里的 Key。
 //! - `capture_selection()`：取词，前台应用选中的文字（AX，必要时模拟 ⌘C 并还原剪贴板）。
+//! - `prefetch_selection` / `take_prefetched_selection` / `discard_prefetched_selection`：唤起面板前预取，只属于这一次唤起。
 //! - `settings_pane`：设置窗口「模型」页。
 
 pub(crate) mod client;
@@ -23,7 +24,10 @@ pub use client::{
     FailureKind, ModelError, default_base_url, failure_kind, needs_key, ollama_online,
 };
 pub use keychain::{api_key, delete_api_key, set_api_key};
-pub use selection::capture as capture_selection;
+pub use selection::{
+    capture as capture_selection, discard_prefetched as discard_prefetched_selection,
+    prefetch as prefetch_selection, take_prefetched as take_prefetched_selection,
+};
 
 /// 一次普通调用最多生成的 token 数（翻译一段文字绰绰有余）。
 const MAX_TOKENS: u32 = 4096;

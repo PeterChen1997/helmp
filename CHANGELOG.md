@@ -6,6 +6,16 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Translate now picks up the text you had selected in another app when you open Helmp with the regular shortcut and then type `fy ` or press Tab on Translate. Before, the source stayed empty and you had to paste it yourself; only the dedicated Translate shortcut filled it in. Apps that don't expose the selection (Chrome, Electron apps) are read with a copy that is undone right away, and a selection never carries over to the next time you open Helmp.
+
+### 简体中文
+
+#### 修复
+
+- 在别的 App 里选中文字后，用普通快捷键唤起 Helmp、再输入 `fy ` 或在「翻译」上按 Tab 进入翻译，原文会自动填入选中的文字。以前只有翻译专用快捷键会带入，这条路径原文为空、要自己再粘贴。读不到选中文字的 App（Chrome、Electron 应用）用一次随即还原的复制来取；上一次的选中文字不会带到下一次唤起。
+
 ## [0.4.24] - 2026-11-30
 
 ### Changed

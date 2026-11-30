@@ -113,6 +113,7 @@ fn should_reset(hidden_for: Option<Duration>, reset_after: Duration, executed: b
 
 /// 剪贴板历史的范围 id（Esc 在这里直接收起面板，见 [`on_escape`]）。
 const CLIPBOARD_SCOPE: &str = "clipboard";
+const TRANSLATE_SCOPE: &str = "translate";
 
 /// 面板里按 Esc（⌘K 菜单没开时）做什么。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -619,6 +620,11 @@ impl Launcher {
         if self.visible {
             self.hide(window, cx);
         } else {
+            // 唤起时还不知道用户要不要翻译，但之后再打 `fy ` / Tab 进翻译时面板已显示，取不到 Chrome 等的选中文字：
+            // 趁用户的 App 还在前台先取一次，留给这次唤起（翻译被停用时不取，免得白白模拟 ⌘C）。
+            if self.engine.scope(TRANSLATE_SCOPE).is_some() {
+                crate::models::prefetch_selection();
+            }
             self.show(window, cx);
         }
     }
@@ -719,6 +725,7 @@ impl Launcher {
         crate::trace::log("launcher.hide");
         self.visible = false;
         agents::set_panel_visible(false);
+        crate::models::discard_prefetched_selection();
         agents::mark_read_batch(self.viewed_completions.finish());
         self.expanded_agent_info = None;
         self.actions_open = false;
