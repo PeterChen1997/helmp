@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.24] - 2026-11-30
+
 ### Changed
 
 - The launcher opens as a single search bar with nothing below it, like Spotlight: no more suggestions, recent items or quick commands on an empty query. As you type, the panel grows downward to fit the results (its top edge stays put) up to 520 pt, then the list scrolls with a fade at the bottom; delete the text and it shrinks back to one line. While an input method is composing, the panel waits for the committed text before searching. The main search shows only the list, without the bottom bar or the detail pane: the selected row says what Return does and shows ⌘K. Press Tab to open an extension at the full 720 × 520 size, as before. If nothing matches, one line says so.
