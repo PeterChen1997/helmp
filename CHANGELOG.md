@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.25] - 2026-11-30
+
 ### Fixed
 
 - Translate now picks up the text you had selected in another app when you open Helmp with the regular shortcut and then type `fy ` or press Tab on Translate. Before, the source stayed empty and you had to paste it yourself; only the dedicated Translate shortcut filled it in. Apps that don't expose the selection (Chrome, Electron apps) are read with a copy that is undone right away, and a selection never carries over to the next time you open Helmp.
