@@ -31,10 +31,11 @@ use gpui_kit::*;
 use crate::engine::{Engine, RECENT_ID_PREFIX};
 use crate::i18n::{tr, trf};
 use crate::provider::{
-    Accessory, ActionInput, Block, Detail, FieldKind, Form, Icon as ItemIcon, Item, NamedAction,
-    Outcome, Scope,
+    Accessory, Action, ActionInput, Block, Detail, FieldKind, Form, Icon as ItemIcon, Item,
+    NamedAction, Outcome, Scope,
 };
 use crate::providers::agents;
+use crate::providers::clipboard::macos as clipboard_macos;
 use crate::style::{self, Palette};
 
 /// 面板创建时的尺寸：根搜索空输入时只有一行搜索栏（最高长到 `PANEL_MAX_HEIGHT`）。
@@ -326,6 +327,8 @@ pub struct Launcher {
     scope: Option<ActiveScope>,
     items: Vec<Item>,
     selected: usize,
+    /// 等原生 ⌘C 到达面板时，仍要复制双击的那一条，列表刷新可能已换了选中项。
+    pending_history_copy: Option<Item>,
     /// 实际渲染在 Agent 详情里的未读轮次；收起面板时才统一记为已读。
     viewed_completions: ViewedCompletions,
     /// 会话信息默认折叠，展开只对当前选中的会话有效。
@@ -388,8 +391,27 @@ impl Launcher {
     pub fn new(engine: Engine, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let placeholder = placeholder_for(None, engine.is_started(APPS_PROVIDER), None);
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder.clone()));
+        let window_handle = window.window_handle();
+        let launcher = cx.weak_entity();
 
         let subscriptions = vec![
+            cx.intercept_keystrokes(move |event, window, cx| {
+                // 输入框的复制键绑定优先于原始 key-down 回调，需要在绑定解析前接住模拟的 ⌘C。
+                if window.window_handle() == window_handle
+                    && clipboard_macos::is_history_copy_event()
+                    && shortcut_matches("⌘C", &event.keystroke)
+                {
+                    let _ = launcher.update(cx, |this, cx| {
+                        if let Some(item) = this.pending_history_copy.take()
+                            && let Some(action) = item.double_click_copy.clone()
+                        {
+                            this.cancel_auto_run();
+                            this.run(item, action, true, window, cx);
+                        }
+                    });
+                    cx.stop_propagation();
+                }
+            }),
             cx.subscribe_in(&input, window, {
                 let input = input.clone();
                 move |this, _, event: &InputEvent, window, cx| {
@@ -440,7 +462,6 @@ impl Launcher {
             }),
         ];
 
-        let window_handle = window.window_handle();
         let refresh = cx.spawn(async move |this, cx: &mut AsyncApp| {
             loop {
                 cx.background_executor().timer(REFRESH_INTERVAL).await;
@@ -471,6 +492,7 @@ impl Launcher {
             scope: None,
             items: Vec::new(),
             selected: 0,
+            pending_history_copy: None,
             viewed_completions: ViewedCompletions::default(),
             expanded_agent_info: None,
             revision: 0,
@@ -724,6 +746,7 @@ impl Launcher {
     pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         crate::trace::log("launcher.hide");
         self.visible = false;
+        self.pending_history_copy = None;
         agents::set_panel_visible(false);
         crate::models::discard_prefetched_selection();
         agents::mark_read_batch(self.viewed_completions.finish());
@@ -1325,6 +1348,37 @@ impl Launcher {
         self.run(item, action, true, window, cx);
     }
 
+    fn double_click_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(item) = self.selected_item().cloned() else {
+            return;
+        };
+        if item.double_click_copy.is_none() {
+            self.execute_selected(window, cx);
+            return;
+        }
+        let native_window = crate::panel::ns_window(window);
+        self.pending_history_copy = Some(item);
+        // 原生按键会重新进入 GPUI 的输入回调，先退出当前鼠标回调再发。
+        cx.spawn_in(window, async move |this, cx| {
+            let result = native_window
+                .ok_or_else(|| {
+                    anyhow::anyhow!(tr("无法取得面板窗口", "Couldn’t access the launcher window"))
+                })
+                .and_then(|window| clipboard_macos::dispatch_history_copy(&window));
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(item) = this.pending_history_copy.take() {
+                    let message = match result {
+                        Ok(()) => tr("面板未处理 ⌘C", "The launcher didn’t handle ⌘C").into(),
+                        Err(err) => format!("{err:#}"),
+                    };
+                    let action = Action::new(move || Err(anyhow::anyhow!("{message}")));
+                    this.run(item, action, false, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// 选中项当前展示的结果自带的操作（第一个是回车的主操作）。
     fn result_actions(&self) -> Option<&[NamedAction]> {
         let result = self.result.as_ref()?;
@@ -1545,6 +1599,11 @@ impl Launcher {
     }
 
     fn on_key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // GPUI 在拦截键绑定后仍可能分发原始按键，避免再次执行手动复制。
+        if clipboard_macos::is_history_copy_event() {
+            cx.stop_propagation();
+            return;
+        }
         // 在捕获阶段拦截：单行 Input 会吞掉 ↑↓，这里先于它处理。
         let keystroke = &event.keystroke;
         let mods = &keystroke.modifiers;
@@ -2419,15 +2478,13 @@ impl Launcher {
                     }),
             ))
             .child(accessories)
-            // 单击只选中（右侧看详情），双击 = 回车，执行主操作。剪贴板条目的主操作是「粘贴」：
-            // 写回剪贴板、收起面板把焦点还给原来的 App，再替用户按 ⌘V（关了自动粘贴或没有辅助功能权限时
-            // 只复制，与回车一致；见 providers/clipboard 的 `paste`，演练模式下只回报不执行）。
+            // 剪贴板条目双击先在面板里按 ⌘C，其他条目双击执行主操作。
             .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 this.selected = ix;
                 this.result = None;
                 cx.notify();
                 if event.click_count() >= 2 {
-                    this.execute_selected(window, cx);
+                    this.double_click_selected(window, cx);
                 }
             }))
             .into_any_element()

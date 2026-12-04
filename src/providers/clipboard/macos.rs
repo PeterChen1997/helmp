@@ -3,6 +3,7 @@
 //! 每次调用都在独立的 autoreleasepool 里取 `generalPasteboard`，所以可以在后台轮询线程里用
 //! （NSPasteboard / NSWorkspace 在 objc2-app-kit 里都不是 MainThreadOnly）。
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -11,10 +12,11 @@ use anyhow::{Context as _, Result, bail, ensure};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::ProtocolObject;
 use objc2_app_kit::{
-    NSBitmapImageRep, NSPasteboard, NSPasteboardType, NSPasteboardTypeFileURL, NSPasteboardTypePNG,
-    NSPasteboardTypeString, NSPasteboardTypeTIFF, NSPasteboardWriting, NSWorkspace,
+    NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSPasteboard,
+    NSPasteboardType, NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeString,
+    NSPasteboardTypeTIFF, NSPasteboardWriting, NSWindow, NSWorkspace,
 };
-use objc2_foundation::{NSArray, NSData, NSString, NSURL};
+use objc2_foundation::{NSArray, NSData, NSPoint, NSString, NSURL};
 
 use super::store::{Entry, Format, ImageFormat, Kind, MAX_BYTES, Source};
 use super::watcher::{Image, Pasteboard, TRANSIENT_TYPE};
@@ -129,10 +131,10 @@ pub fn frontmost_app() -> Option<Source> {
     })
 }
 
-/// 把历史条目写回系统剪贴板，并打上 TransientType 标记。文本条目连同 `formats`（RTF / HTML / RTFD）
+/// 把历史条目写回系统剪贴板，并打上标记，避免轮询重复记录。文本条目连同 `formats`（RTF / HTML / RTFD）
 /// 一起写：目标 App 自己挑最合适的那种，纯文本编辑器照样拿到纯文本。
-pub fn write(entry: &Entry, image_path: &Path, formats: &[Format]) -> Result<()> {
-    autoreleasepool(|_| write_to(&pasteboard(), entry, image_path, formats))
+pub fn write(entry: &Entry, image_path: &Path, formats: &[Format], marker: &str) -> Result<()> {
+    autoreleasepool(|_| write_to(&pasteboard(), entry, image_path, formats, marker))
 }
 
 fn write_to(
@@ -140,6 +142,7 @@ fn write_to(
     entry: &Entry,
     image_path: &Path,
     formats: &[Format],
+    marker: &str,
 ) -> Result<()> {
     // 图片先读好，IO 错误直接带路径上报。
     let image = match entry.kind {
@@ -200,13 +203,12 @@ fn write_to(
             entry.id
         )
     );
-    let marked =
-        pasteboard.setString_forType(&NSString::from_str(""), &NSString::from_str(TRANSIENT_TYPE));
+    let marked = pasteboard.setString_forType(&NSString::from_str(""), &NSString::from_str(marker));
     ensure!(
         marked,
         tr(
-            "给剪贴板内容打 TransientType 标记失败",
-            "Couldn’t mark the clipboard content as transient"
+            "给剪贴板历史条目打标记失败",
+            "Couldn’t mark the restored clipboard item"
         )
     );
     Ok(())
@@ -286,8 +288,40 @@ pub fn send_paste() -> Result<()> {
 
 /// 向前台 App 发送 ⌘C（翻译取词的后备方式）。同样需要辅助功能权限。
 pub fn send_copy() -> Result<()> {
-    const KEYCODE_C: u16 = 8;
     send_command_key(KEYCODE_C)
+}
+
+const KEYCODE_C: u16 = 8;
+thread_local! {
+    static HISTORY_COPY_EVENT: Cell<bool> = const { Cell::new(false) };
+}
+
+/// 向面板的原生第一响应者发送 ⌘C，确保按键只会复制在 Helmp 选中的历史条目。
+pub fn dispatch_history_copy(window: &NSWindow) -> Result<()> {
+    let responder = window
+        .firstResponder()
+        .context(tr("面板无法接收 ⌘C", "The launcher couldn’t receive ⌘C"))?;
+    let key = NSString::from_str("c");
+    let make = |kind| {
+        NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            kind, NSPoint::ZERO, NSEventModifierFlags::Command, 0.0,
+            window.windowNumber(), None, &key, &key, false, KEYCODE_C,
+        )
+        .context(tr("无法创建 ⌘C 事件", "Couldn’t create the ⌘C event"))
+    };
+    let down = make(NSEventType::KeyDown)?;
+    let up = make(NSEventType::KeyUp)?;
+    HISTORY_COPY_EVENT.with(|dispatching| {
+        dispatching.set(true);
+        responder.keyDown(&down);
+        dispatching.set(false);
+    });
+    responder.keyUp(&up);
+    Ok(())
+}
+
+pub fn is_history_copy_event() -> bool {
+    HISTORY_COPY_EVENT.get()
 }
 
 /// 向前台 App 发送 `count` 次 ←（片段 `{cursor}` 把光标移回占位处）。同样需要辅助功能权限。
@@ -417,6 +451,7 @@ pub fn post_key_now(keycode: u16, flags: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::providers::clipboard::watcher::REPLAYED_TYPE;
 
     fn text_entry(content: &str) -> Entry {
         Entry {
@@ -450,7 +485,7 @@ mod tests {
                     data: b"<b>Bold</b>".to_vec(),
                 },
             ];
-            write_to(&board, &text_entry("Bold"), Path::new(""), &formats).unwrap();
+            write_to(&board, &text_entry("Bold"), Path::new(""), &formats, TRANSIENT_TYPE).unwrap();
             let read = |uti: &str| {
                 board
                     .dataForType(&NSString::from_str(uti))
@@ -464,8 +499,21 @@ mod tests {
             assert_eq!(read("public.html"), Some(b"<b>Bold</b>".to_vec()));
             assert!(read(TRANSIENT_TYPE).is_some());
 
+            // 双击重新复制保留富文本，但同步应用应当看到一次普通复制。
+            write_to(
+                &board,
+                &text_entry("Bold"),
+                Path::new(""),
+                &formats,
+                REPLAYED_TYPE,
+            )
+            .unwrap();
+            assert_eq!(read("public.rtf"), Some(formats[0].data.clone()));
+            assert!(read(TRANSIENT_TYPE).is_none());
+            assert!(read(REPLAYED_TYPE).is_some());
+
             // 纯文本粘贴：只剩文字，上一次的富文本表示必须清掉。
-            write_to(&board, &text_entry("Bold"), Path::new(""), &[]).unwrap();
+            write_to(&board, &text_entry("Bold"), Path::new(""), &[], TRANSIENT_TYPE).unwrap();
             assert_eq!(read("public.rtf"), None);
             assert_eq!(read("public.html"), None);
             assert_eq!(

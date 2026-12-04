@@ -419,6 +419,8 @@ pub struct Item {
     pub score: u32,
     /// 主操作，回车执行。
     pub action: Action,
+    /// 双击需要先通过面板的 ⌘C 执行的操作（剪贴板历史）。
+    pub double_click_copy: Option<Action>,
     /// 主操作在状态栏里的名字，如「打开」「跳转到会话」「粘贴到微信」。
     pub action_title: String,
     pub icon: Icon,
@@ -451,6 +453,7 @@ impl Item {
             badge: String::new(),
             score: 0,
             action: Action::new(|| Ok(Outcome::Done)),
+            double_click_copy: None,
             action_title: tr("打开", "Open").into(),
             icon: Icon::None,
             accessories: Vec::new(),

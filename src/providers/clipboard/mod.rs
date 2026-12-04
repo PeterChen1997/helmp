@@ -209,6 +209,7 @@ impl Clipboard {
             badge,
             score,
             action: pick(PasteMode::Paste),
+            double_click_copy: Some(pick(PasteMode::Recopy)),
             action_title: view.action_title.clone(),
             icon: present::icon(indexed),
             actions,
@@ -473,6 +474,8 @@ impl View {
 enum PasteMode {
     /// 按原格式写回并粘贴（主操作）。
     Paste,
+    /// 双击触发 ⌘C，重新复制原格式，再按设置粘贴。
+    Recopy,
     /// 只写回剪贴板。
     Copy,
     /// 以纯文本写回并粘贴（文件条目粘贴成路径）。
@@ -482,7 +485,7 @@ enum PasteMode {
 impl PasteMode {
     fn event_name(self) -> &'static str {
         match self {
-            PasteMode::Paste => "paste",
+            PasteMode::Paste | PasteMode::Recopy => "paste",
             PasteMode::Copy => "copy",
             PasteMode::PlainText => "plain_text",
         }
@@ -687,16 +690,24 @@ impl Inner {
             let entry = store.get(id)?.with_context(|| missing(id))?;
             let image_path = store.image_path(&entry);
             let formats = match (mode, entry.kind) {
-                (PasteMode::Paste | PasteMode::Copy, Kind::Text) => store.formats(id)?,
+                (PasteMode::Paste | PasteMode::Recopy | PasteMode::Copy, Kind::Text) => {
+                    store.formats(id)?
+                }
                 _ => Vec::new(),
             };
             (entry, image_path, formats)
         };
         let written = match mode {
             PasteMode::PlainText => as_plain_text(&entry)?,
-            PasteMode::Paste | PasteMode::Copy => entry,
+            PasteMode::Paste | PasteMode::Recopy | PasteMode::Copy => entry,
         };
-        macos::write(&written, &image_path, &formats)?;
+        // 双击是显式复制，不能让需要同步剪贴板的应用把它当成临时内容跳过。
+        let marker = if mode == PasteMode::Recopy {
+            watcher::REPLAYED_TYPE
+        } else {
+            watcher::TRANSIENT_TYPE
+        };
+        macos::write(&written, &image_path, &formats, marker)?;
         if written.kind == Kind::Text {
             crate::telemetry::clipboard_paste(mode.event_name(), &format_names(&formats));
         }
