@@ -8,8 +8,8 @@
 //!   窗口本身透明、阴影跟随遮罩形状。GPUI 只画半透明的内容层。
 //! - 定位：每次显示前按 `config.general.panel_screen` 选屏（鼠标所在屏或主屏），
 //!   水平居中、顶边落在可见区域自上而下 1/4 处（类 Spotlight）。坐标换算是纯函数，见测试。
-//! - 高度：根搜索空输入时只有一行搜索栏，有结果时向下长高（CARM-862）。改高度时顶边不动，
-//!   见 [`frame_keeping_top`] / [`set_height`]；毛玻璃视图随窗口自动拉伸。
+//! - 尺寸：根搜索有结果时向下长高，进出功能页时调整宽度。顶边和水平中心不动，
+//!   见 [`frame_keeping_top_center`] / [`set_size`]；毛玻璃视图随窗口自动拉伸。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -588,13 +588,11 @@ pub fn panel_origin(visible: NSRect, size: NSSize) -> NSPoint {
     NSPoint::new(x.round(), y.round())
 }
 
-/// 改高度后的窗口 frame：宽度和顶边不动，只往下长 / 往上收（AppKit 坐标原点在左下，y 向上）。
-pub fn frame_keeping_top(frame: NSRect, height: f64) -> NSRect {
+/// 以水平中心和顶边为锚点调整窗口尺寸（AppKit 坐标原点在左下，y 向上）。
+fn frame_keeping_top_center(frame: NSRect, size: NSSize) -> NSRect {
+    let x = frame.origin.x + (frame.size.width - size.width) / 2.0;
     let top = frame.origin.y + frame.size.height;
-    NSRect::new(
-        NSPoint::new(frame.origin.x, top - height),
-        NSSize::new(frame.size.width, height),
-    )
+    NSRect::new(NSPoint::new(x, top - size.height), size)
 }
 
 /// 高度动画的缓动：ease-out（三次方），`t` 在 0..=1。
@@ -608,16 +606,16 @@ pub fn reduce_motion() -> bool {
     objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
 }
 
-/// 把面板改成 `height` 高，顶边不动。返回改完后的实际高度。
+/// 调整面板宽高，返回实际尺寸。
 ///
 /// 不能在 GPUI 的窗口 update 里调用：改 frame 会同步触发 GPUI 的 resize 回调，回调要再借一次 App
 /// （GPUI 自己的 `Window::resize` 也是排到下一轮主线程任务里做的）。调用方在前台异步任务里调用。
-pub fn set_height(ns_window: &NSWindow, height: f64) -> f64 {
-    let frame = frame_keeping_top(ns_window.frame(), height);
+pub fn set_size(ns_window: &NSWindow, size: NSSize) -> NSSize {
+    let frame = frame_keeping_top_center(ns_window.frame(), size);
     ns_window.setFrame_display(frame, ns_window.isVisible());
     // 阴影跟着圆角遮罩形状走，尺寸变了要重新算。
     ns_window.invalidateShadow();
-    ns_window.frame().size.height
+    ns_window.frame().size
 }
 
 /// 把面板此刻的画面存成 PNG（图形自检用它截 README 配图）。
@@ -755,15 +753,17 @@ mod tests {
     #[test]
     fn growing_keeps_the_top_edge_still() {
         // 打字时面板只往下长：顶边一动，搜索框就跟着跳，用户正在打字的位置会挪走。
-        let frame = rect(396.0, 648.0, 720.0, 60.0);
-        let grown = frame_keeping_top(frame, 520.0);
+        let frame = rect(456.0, 648.0, 600.0, 60.0);
+        let grown = frame_keeping_top_center(frame, NSSize::new(600.0, 520.0));
         assert_eq!(grown.origin.y + grown.size.height, 708.0);
-        assert_eq!(grown.origin.x, 396.0);
-        assert_eq!(grown.size.width, 720.0);
+        assert_eq!(grown.origin.x, frame.origin.x);
+        assert_eq!(grown.size.width, frame.size.width);
         assert_eq!(grown.size.height, 520.0);
-        // 收回一行：同样是底边往上收，顶边不动。
-        let shrunk = frame_keeping_top(grown, 60.0);
-        assert_eq!(shrunk, frame);
+        // 根搜索已长到 520 时进入功能页，宽度仍需要从中心向两侧展开。
+        let expanded = frame_keeping_top_center(grown, NSSize::new(720.0, 520.0));
+        assert_eq!(expanded, rect(396.0, 188.0, 720.0, 520.0));
+        assert_eq!(frame_keeping_top_center(expanded, grown.size), grown);
+        assert_eq!(frame_keeping_top_center(expanded, frame.size), frame);
     }
 
     #[test]

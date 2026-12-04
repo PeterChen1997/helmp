@@ -3,9 +3,8 @@
 //! 720 × 520：顶部 60 搜索栏，底部 40 状态栏，中间三种视图之一——
 //! 列表 / 列表 + 详情 / 表单 + 详情。插件只给数据（`provider.rs`），这里负责全部渲染与按键。
 //!
-//! 根搜索（不在范围里、没有展示结果）是精简的一行（CARM-862，设计稿方向 A）：空输入时面板只有 60 高的
-//! 搜索栏，下方什么都不显示；打字后按结果向下长高（顶边不动），520 封顶，没有底栏和详情栏。
-//! 进入范围（Tab）或展示执行结果时恢复完整的 720 × 520。
+//! 根搜索固定宽 600：空输入时只有 60 高的搜索栏；打字后按结果向下长高，520 封顶。
+//! 进入范围（Tab）或展示执行结果时展开到 720 × 520，水平中心和顶边保持原位。
 //!
 //! 按键：↑↓ 选择，↵ 主操作，⌘K 操作菜单，次级操作自带快捷键，⇥ 进入选中项的扩展 / 切换范围内的筛选，
 //! 范围内 ↑ 调出历史输入（如翻译过的原文），esc 依次关闭操作菜单 → 清掉结果 → 退出范围 → 隐藏面板。
@@ -39,7 +38,9 @@ use crate::providers::clipboard::macos as clipboard_macos;
 use crate::style::{self, Palette};
 
 /// 面板创建时的尺寸：根搜索空输入时只有一行搜索栏（最高长到 `PANEL_MAX_HEIGHT`）。
-pub const COMPACT_SIZE: Size<Pixels> = size(px(720.), px(SEARCH_BAR_HEIGHT));
+pub const COMPACT_SIZE: Size<Pixels> = size(px(COMPACT_WIDTH), px(SEARCH_BAR_HEIGHT));
+const COMPACT_WIDTH: f32 = 600.;
+const PANEL_WIDTH: f32 = 720.;
 const PANEL_MAX_HEIGHT: f32 = 520.;
 /// 根搜索的尺寸（设计稿方向 A「尺寸与行为说明」，单位 pt）。高度按这些数算出来，渲染也用同一组数，
 /// 两边不一致时列表会被截掉一截或下面空一截。
@@ -53,7 +54,7 @@ const NO_RESULTS_HEIGHT: f32 = 52.;
 const COMPACT_FADE: f32 = 36.;
 /// ⌘K 菜单在根搜索里离面板下沿的距离（没有底栏）。
 const COMPACT_MENU_BOTTOM: f32 = 10.;
-/// 面板改高度的动画时长与步长（系统开了「减少动态效果」时直接跳）。
+/// 根搜索改高度的动画时长与步长（系统开了「减少动态效果」时直接跳）。
 const RESIZE_DURATION: Duration = Duration::from_millis(120);
 const RESIZE_FRAME: Duration = Duration::from_millis(8);
 const SIDE_WIDTH: Pixels = px(310.);
@@ -376,7 +377,7 @@ pub struct Launcher {
     result_text: Option<(String, Entity<TextareaState>)>,
     /// `items` 是按哪个输入查出来的：刚打字、结果还没回来时不显示「没有结果」，高度也先不动。
     items_query: String,
-    /// 面板当前要的高度（pt）和那时是不是根搜索的精简形态（见 `sync_panel_height`）。
+    /// 面板当前要的高度（pt）和那时是不是根搜索的精简形态（见 `sync_panel_size`）。
     panel_height: f32,
     panel_compact: bool,
     /// 正在进行的改高度动画；换目标时丢掉旧的（Task 被丢弃即取消）。
@@ -707,7 +708,7 @@ impl Launcher {
         }
         self.sync_language(window, cx);
         self.sync_placeholder(window, cx);
-        self.sync_panel_height(window, cx);
+        self.sync_panel_size(window, cx);
         crate::panel::show(window, cx);
         self.input.read(cx).focus_handle(cx).focus(window, cx);
         self.refresh(cx);
@@ -756,7 +757,7 @@ impl Launcher {
         self.hidden_at = Some(Instant::now());
         crate::panel::hide(window);
         // 收起后缩回一行：下次唤起多半是新的搜索，从一行开始；保留了输入的话唤起后再长回去。
-        self.sync_panel_height(window, cx);
+        self.sync_panel_size(window, cx);
         cx.notify();
     }
 
@@ -1051,29 +1052,26 @@ impl Launcher {
         )
     }
 
-    /// 让窗口高度跟上 `wanted_height`：根搜索里内容变化时做 120 ms ease-out 动画（「减少动态效果」时直接跳），
-    /// 进出范围直接跳。顶边不动（`panel::set_height`）。改 frame 要在窗口 update 之外做，所以放进前台异步任务。
-    fn sync_panel_height(&mut self, window: &Window, cx: &mut Context<Self>) {
-        let target = self.wanted_height();
+    /// 根搜索只动画高度，进出功能页时一起改宽高。改 frame 要在窗口 update 之外做。
+    fn sync_panel_size(&mut self, window: &Window, cx: &mut Context<Self>) {
+        let height = self.wanted_height();
         let compact = self.compact() || !self.visible;
-        if target == self.panel_height && compact == self.panel_compact {
+        if height == self.panel_height && compact == self.panel_compact {
             return;
         }
         let animate = self.visible && compact && self.panel_compact && !crate::panel::reduce_motion();
-        self.panel_compact = compact;
-        if target == self.panel_height {
-            return;
-        }
-        self.panel_height = target;
-        if !(SEARCH_BAR_HEIGHT..=PANEL_MAX_HEIGHT).contains(&target) {
-            crate::telemetry::panel_resize_failed(&format!("目标高度越界：{target}"));
+        if !(SEARCH_BAR_HEIGHT..=PANEL_MAX_HEIGHT).contains(&height) {
+            crate::telemetry::panel_resize_failed(&format!("目标高度越界：{height}"));
             return;
         }
         let Some(ns_window) = crate::panel::ns_window(window) else {
             crate::telemetry::panel_resize_failed("拿不到 NSWindow");
             return;
         };
-        let target = f64::from(target);
+        self.panel_compact = compact;
+        self.panel_height = height;
+        let width = if compact { COMPACT_WIDTH } else { PANEL_WIDTH };
+        let target = objc2_foundation::NSSize::new(f64::from(width), f64::from(height));
         self.resize_task = Some(cx.spawn(async move |_, cx: &mut AsyncApp| {
             if animate {
                 let from = ns_window.frame().size.height;
@@ -1083,14 +1081,21 @@ impl Launcher {
                     if t >= 1.0 {
                         break;
                     }
-                    let height = from + (target - from) * crate::panel::ease_out(t);
-                    crate::panel::set_height(&ns_window, height.round());
+                    let height = from + (target.height - from) * crate::panel::ease_out(t);
+                    let size = objc2_foundation::NSSize::new(target.width, height.round());
+                    crate::panel::set_size(&ns_window, size);
                     cx.background_executor().timer(RESIZE_FRAME).await;
                 }
             }
-            let actual = crate::panel::set_height(&ns_window, target);
-            if (actual - target).abs() > 0.5 {
-                crate::telemetry::panel_resize_failed(&format!("要 {target}，实际 {actual}"));
+            let actual = crate::panel::set_size(&ns_window, target);
+            crate::trace::log(format!(
+                "panel size={}x{}",
+                actual.width, actual.height
+            ));
+            if (actual.width - target.width).abs() > 0.5
+                || (actual.height - target.height).abs() > 0.5
+            {
+                crate::telemetry::panel_resize_failed(&format!("要 {target:?}，实际 {actual:?}"));
             }
         }));
     }
@@ -3165,7 +3170,7 @@ impl Render for Launcher {
         self.sync_completion_view();
         let pal = style::palette(window);
         let layout = self.layout();
-        self.sync_panel_height(window, cx);
+        self.sync_panel_size(window, cx);
 
         let body = match layout {
             Layout::List => {
