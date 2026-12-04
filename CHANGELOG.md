@@ -6,6 +6,18 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.26] - 2026-12-04
+
+### Fixed
+
+- Double-clicking a clipboard history item now triggers ⌘C in Helmp and copies the selected item again in its original formats. When auto-paste is enabled, Helmp then sends ⌘V to the previous app. This provides a fresh clipboard entry for workflows such as iOS Simulator clipboard sync.
+
+### 简体中文
+
+#### 修复
+
+- 双击剪贴板历史条目时，Helmp 会触发 ⌘C，按原格式重新复制选中的条目。开启自动粘贴时，随后向原应用发送 ⌘V，方便在 iOS 模拟器等需要同步系统剪贴板的场景中使用。
+
 ## [0.4.25] - 2026-11-30
 
 ### Fixed
