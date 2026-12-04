@@ -6,6 +6,18 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.27] - 2026-12-04
+
+### Changed
+
+- Helmp now opens as a compact 600 × 60 pt search bar. Search results grow downward at the same width. Extensions and detailed results expand to 720 × 520 pt around the same horizontal center, and returning to search brings the panel back to 600 pt wide.
+
+### 简体中文
+
+#### 变更
+
+- 唤起 Helmp 时，搜索框宽 600 pt、高 60 pt。输入后，搜索结果在同一宽度下向下展开。进入扩展或查看详细结果时，面板以原来的水平中心展开至 720 × 520 pt。返回根搜索时，宽度收回到 600 pt。
+
 ## [0.4.26] - 2026-12-04
 
 ### Fixed
