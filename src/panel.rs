@@ -244,7 +244,8 @@ pub fn focus_state(window: &Window) -> String {
 /// 这时给面板加回 NonactivatingPanel 再 makeKey：
 /// 非激活面板不需要 App 到前台也能成为 key window（Spotlight 式），键盘回到面板。
 /// 收起时 [`hide`] 去掉这个样式，下次唤起照常先激活 App。窗口和 App 都对、只是系统输入上下文
-/// 不是面板的，就重新设一次第一响应者。两种情况都会经调用方上报 Sentry `panel.not_key`。
+/// 不是面板的，就重新设一次第一响应者。两种情况都会经调用方记 `panel.not_key`：自愈的只留 breadcrumb，
+/// 仍拿不到键盘的才报 Sentry error。
 pub fn verify_focus(window: &Window) -> FocusCheck {
     let Some(ns_window) = ns_window(window) else {
         return FocusCheck::Lost;

@@ -6,6 +6,16 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Two expected states no longer create crash-reporting issues: the launcher panel falling back to the keyboard-only panel and recovering by itself, and opening capture without Screen Recording permission (Helmp shows the permission prompt instead). Both are now recorded as breadcrumbs and anonymous usage events; a panel that still has no keyboard after the fallback is still reported as an error.
+
+### 简体中文
+
+#### 变更
+
+- 两种预期状态不再新建崩溃报告 issue：面板退回非激活面板后自行拿回键盘，以及没有录屏权限时打开截图（Helmp 改为提示去授权）。这两处改记 breadcrumb 和匿名使用事件；退回后仍拿不到键盘时依旧按 error 上报。
+
 ## [0.4.27] - 2026-12-04
 
 ### Changed

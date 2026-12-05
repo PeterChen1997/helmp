@@ -209,9 +209,11 @@ pub fn panel_resize_failed(detail: &str) {
     report_at("panel.resize", &anyhow::anyhow!("面板改高度失败：{detail}"), sentry::Level::Warning);
 }
 
-/// 面板唤起后没拿到键盘（CARM-340，见 `panel::verify_focus`）：Sentry 记 `panel.not_key`，Umami 记 `panel_focus_fallback`。
+/// 面板唤起后没拿到键盘（CARM-340，见 `panel::verify_focus`）：Umami 记 `panel_focus_fallback`。
 /// 只带核对结果、范围 id 和焦点状态（key / 激活 / 前台 App 的 bundle id），不带搜索词与剪贴板内容。
-/// 一次运行最多报 20 次，免得某台机器上每次唤起都被拒时刷屏。级别见 [`panel_focus_level`]。
+/// 一次运行最多报 20 次，免得某台机器上每次唤起都被拒时刷屏。
+/// 已自愈（`Recovered`）是系统偶尔不让 Helmp 到前台的预期状态，只记 breadcrumb，不再以 warning 建 Sentry issue；
+/// 退回后仍拿不到键盘（`Lost`）用户就打不了字，仍报 error（CARM-1004）。
 pub fn panel_focus_failed(check: crate::panel::FocusCheck, scope: Option<&str>, state: &str) {
     static REPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let recovered = check == crate::panel::FocusCheck::Recovered;
@@ -220,21 +222,47 @@ pub fn panel_focus_failed(check: crate::panel::FocusCheck, scope: Option<&str>, 
     if REPORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 20 {
         return;
     }
-    let err = anyhow::anyhow!("唤起后面板不是 key window：recovered={recovered} scope={scope} {state}");
-    report_at("panel.not_key", &err, panel_focus_level(check));
+    match panel_focus_level(check) {
+        Some(level) => {
+            let err = anyhow::anyhow!("唤起后面板不是 key window：recovered={recovered} scope={scope} {state}");
+            report_at("panel.not_key", &err, level);
+        }
+        None => breadcrumb(
+            "panel.not_key",
+            format!("recovered={recovered} scope={scope} {state}"),
+        ),
+    }
     track(
         "panel_focus_fallback",
         json!({ "recovered": recovered, "scope": scope }),
     );
 }
 
-/// `panel.not_key` 的级别（CARM-494）：系统拒绝 Helmp 到前台后已退回非激活面板、键盘回到面板
-/// （`Recovered`）是可自愈的，记 warning；退回后仍拿不到键盘（`Lost`）用户就打不了字，仍记 error。
-fn panel_focus_level(check: crate::panel::FocusCheck) -> sentry::Level {
+/// `panel.not_key` 的级别（CARM-494 / CARM-1004）：已自愈（`Recovered`）和正常（`Ok`）不建 issue，
+/// 返回 None；退回后仍拿不到键盘（`Lost`）才是真问题，仍记 error。
+fn panel_focus_level(check: crate::panel::FocusCheck) -> Option<sentry::Level> {
     match check {
-        crate::panel::FocusCheck::Lost => sentry::Level::Error,
-        crate::panel::FocusCheck::Ok | crate::panel::FocusCheck::Recovered => sentry::Level::Warning,
+        crate::panel::FocusCheck::Lost => Some(sentry::Level::Error),
+        crate::panel::FocusCheck::Ok | crate::panel::FocusCheck::Recovered => None,
     }
+}
+
+/// 记一条 breadcrumb：只随之后真正上报的事件带上，自己不会建 Sentry issue。
+/// 用于 App 主动上报的预期状态，避免每天在错误列表里刷屏。
+fn breadcrumb(place: &'static str, detail: String) {
+    sentry::add_breadcrumb(sentry::Breadcrumb {
+        category: Some("telemetry".into()),
+        level: sentry::Level::Info,
+        message: Some(format!("{place}: {detail}")),
+        ..Default::default()
+    });
+}
+
+/// 截图 / 录屏时没有录屏权限，改走「提示去授权」分支：这是用户尚未授权的预期状态，
+/// 只记 breadcrumb 和 Umami `capture_permission`，不再以 error 建 Sentry issue（CARM-1004）。
+pub fn capture_permission_missing() {
+    breadcrumb("capture.permission", "没有录屏权限，截图键改为提示去授权".into());
+    track("capture_permission", json!({}));
 }
 
 /// 从剪贴板历史写回一条文本：`mode` 为 `paste` / `copy` / `plain_text`，`formats` 是一起写回的富文本种类
@@ -658,8 +686,9 @@ mod tests {
         // 已自愈的 panel.not_key 每天都会出现（系统偶尔不让 Helmp 到前台），报 error 会淹没真问题；
         // 退回后仍没键盘是用户真的打不了字，必须留在 error。
         use crate::panel::FocusCheck;
-        assert_eq!(panel_focus_level(FocusCheck::Recovered), sentry::Level::Warning);
-        assert_eq!(panel_focus_level(FocusCheck::Lost), sentry::Level::Error);
+        assert_eq!(panel_focus_level(FocusCheck::Recovered), None);
+        assert_eq!(panel_focus_level(FocusCheck::Ok), None);
+        assert_eq!(panel_focus_level(FocusCheck::Lost), Some(sentry::Level::Error));
     }
 
     #[test]
