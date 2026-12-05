@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.28] - 2026-12-05
+
 ### Changed
 
 - Two expected states no longer create crash-reporting issues: the launcher panel falling back to the keyboard-only panel and recovering by itself, and opening capture without Screen Recording permission (Helmp shows the permission prompt instead). Both are now recorded as breadcrumbs and anonymous usage events; a panel that still has no keyboard after the fallback is still reported as an error.
