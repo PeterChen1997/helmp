@@ -72,12 +72,29 @@ pub fn install_glass(window: &Window) {
         content.setAutoresizingMask(fill);
         effect.addSubview(&content);
     }
+    pin_contents_to_top(&content);
     ensure_text_input(&ns_window);
 
     ns_window.setOpaque(false);
     ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
     ns_window.setHasShadow(true);
     ns_window.invalidateShadow();
+}
+
+/// 改窗口尺寸后 GPUI 要到下一帧才按新尺寸重画，这之间系统会先显示上一帧；Metal 图层默认把它
+/// 拉伸到新尺寸，搜索栏的字和图标会被拉长再弹回（打字长高、删空收回时「跳一下」）。
+/// 改成贴顶不缩放：那一帧旧画面原样留在顶部，新露出的部分先是毛玻璃，搜索栏纹丝不动。
+fn pin_contents_to_top(view: &NSView) {
+    // SAFETY: NSView 的 layer 返回图层或 nil；GPUI 的视图由 makeBackingLayer 提供 CAMetalLayer。
+    let layer: Option<Retained<objc2::runtime::AnyObject>> = unsafe { objc2::msg_send![view, layer] };
+    let Some(layer) = layer else {
+        eprintln!("helmp: 面板视图没有图层，改尺寸时可能闪动");
+        return;
+    };
+    // kCAGravityTop 的值就是 "top"：水平居中、贴顶边（macOS 上图层不翻转，top 即视觉上沿）。
+    let top = objc2_foundation::NSString::from_str("top");
+    // SAFETY: CALayer 的 contentsGravity 是 NSString 属性。
+    unsafe { objc2::msg_send![&*layer, setContentsGravity: &*top] }
 }
 
 /// 系统有没有液态玻璃（macOS 26+ 的 NSGlassEffectView）。环境变量 HELMP_NO_LIQUID_GLASS 可强制退回旧毛玻璃。

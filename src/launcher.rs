@@ -2988,7 +2988,9 @@ impl Launcher {
             .gap(px(12.))
             .h(px(SEARCH_BAR_HEIGHT))
             .px(px(20.))
-            .when(separated, |bar| bar.border_b_1().border_color(pal.separator))
+            // 分隔线一直占着 1px（不显示时透明）：否则它出现时 60 高的栏里内容上移半个像素，打字时搜索栏跟着跳。
+            .border_b_1()
+            .border_color(if separated { pal.separator } else { transparent_black() })
             .children(theme_banner(pal))
             .child(
                 gpui_kit::component::Icon::empty()
@@ -3017,7 +3019,8 @@ impl Launcher {
                 .flex_1()
                 .min_w_0()
                 .text_size(text_size)
-                .child(Input::new(&self.input).appearance(false)),
+                // 输入框自带 10px 左内边距，加上 gap 12 图标离字太远；去掉后间距就是 gap。
+                .child(Input::new(&self.input).appearance(false).pl_0()),
         );
         if root && self.input.read(cx).value().is_empty() {
             // 空的根搜索只剩一行：用小键帽提示 Tab 能进扩展（占位文字里不再写这句）。
