@@ -6,6 +6,18 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.29] - 2026-12-06
+
+### Fixed
+
+- The launcher panel no longer jumps while you type or clear the search field. The search icon now sits 12 pt from the text instead of 22 pt.
+
+### 简体中文
+
+#### 修复
+
+- 在搜索框打字或删空时，启动器面板不再跳动。搜索图标与文字的间距从 22 pt 改为 12 pt。
+
 ## [0.4.28] - 2026-12-05
 
 ### Changed
