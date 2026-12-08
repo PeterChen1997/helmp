@@ -318,8 +318,10 @@ fn form_item(
     let run_defaults = defaults.clone();
     let history = Arc::clone(history);
     Item {
-        // 表单状态按 id 缓存：输入变了 id 才变，后台每秒刷新不会冲掉用户在表单里的修改。
-        id: format!("translate:{}", digest(typed)),
+        // 表单状态按 id 缓存：原文变了 id 才变，后台每秒刷新不会冲掉用户在表单里的修改。
+        // 原文（含取到的选中文字）必须算进 id：启动器进入范围时先用上一次留下的列表建表单，
+        // 新结果 id 相同就沿用旧表单，翻译的就还是上一次的选中文字（或空的）。
+        id: format!("translate:{}", digest(&format!("{typed}\u{1}{text}"))),
         title: tr("翻译", "Translate").into(),
         subtitle,
         badge: badge().into(),
@@ -682,12 +684,33 @@ fn billing_note(model: &ModelConfig) -> &'static str {
     }
 }
 
+fn is_han(c: char) -> bool {
+    matches!(c as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0xF900..=0xFAFF | 0x20000..=0x2FA1F)
+}
+
+/// 夹在中文里的英文按「词」数，而不是按字母数：一个汉字大约顶一个词，按字母数的话
+/// 「我用 React Native 和 TypeScript 写了一个 App」里 24 个字母会压过 7 个汉字，被当成英文。
+/// 只数像自然语言的词：带 `_ = ( . / @` 或数字的（代码、URL、版本号）不算，它们不说明原文是哪种语言。
+fn prose_words(text: &str) -> usize {
+    text.split(|c: char| c.is_whitespace() || !c.is_ascii())
+        .map(|token| token.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
+        .filter(|word| {
+            !word.is_empty()
+                && word
+                    .chars()
+                    .all(|c| c.is_ascii_alphabetic() || c == '\'' || c == '-')
+        })
+        .count()
+}
+
 /// 按文字里的字符判断语言（只认得出把握大的几种）：假名 → 日文，谚文 → 韩文，西里尔字母 → 俄文，
 /// 汉字为主 → 中文，纯 ASCII 字母 → 英文；其他拉丁语言分不清，返回 None（显示「自动检测」）。
+/// 中英混排时汉字数不少于英文词数就算中文（见 [`prose_words`]）。
 fn detect_language(text: &str) -> Option<&'static str> {
     let count = |f: fn(u32) -> bool| text.chars().filter(|c| f(*c as u32)).count();
-    let han = count(|c| matches!(c, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0xF900..=0xFAFF));
-    let kana = count(|c| matches!(c, 0x3040..=0x30FF));
+    let han = text.chars().filter(|c| is_han(*c)).count();
+    // 假名字母，不含中文里也常见的「・」（U+30FB，如「列夫・托尔斯泰」）和长音「ー」。
+    let kana = count(|c| matches!(c, 0x3041..=0x3096 | 0x30A1..=0x30FA));
     let hangul = count(|c| matches!(c, 0xAC00..=0xD7AF | 0x1100..=0x11FF));
     let cyrillic = count(|c| matches!(c, 0x0400..=0x04FF));
     let ascii = text.chars().filter(char::is_ascii_alphabetic).count();
@@ -695,11 +718,12 @@ fn detect_language(text: &str) -> Option<&'static str> {
         .chars()
         .filter(|c| c.is_alphabetic() && !c.is_ascii() && (*c as u32) < 0x0250)
         .count();
-    if kana > 0 {
+    // 日文几乎每句都有好几个假名；中文里偶尔夹一个「の」（网络用语）不算日文。
+    if kana >= 2 || (kana > 0 && kana * 2 >= han) {
         Some("ja")
     } else if hangul > 0 && hangul >= han {
         Some("ko")
-    } else if han > 0 && han * 2 >= ascii {
+    } else if han > 0 && han >= prose_words(text) {
         Some("zh-Hans")
     } else if cyrillic > ascii {
         Some("ru")
@@ -889,6 +913,38 @@ mod tests {
     }
 
     #[test]
+    fn mostly_chinese_goes_to_english_everything_else_to_chinese() {
+        // 用户反馈：复制中文有时没翻成英文、复制英文有时没翻成中文。方向判断错了，模型只会把原文换个说法再给回来。
+        let to = |text: &str| resolve_target("auto", text);
+        // 中英混排：英文按词数，不能按字母数压过汉字。
+        assert_eq!(to("我用 React Native 和 TypeScript 写了一个 App"), "en");
+        assert_eq!(to("这个 function 返回 null 的时候要处理一下"), "en");
+        assert_eq!(to("帮我看下这个报错 TypeError: Cannot read properties of undefined"), "en");
+        // 带代码、URL、数字：这些不说明原文是哪种语言。
+        assert_eq!(to("请把 `let user_name = get_user_by_id(42);` 改成异步"), "en");
+        assert_eq!(to("看这个 https://github.com/foo/bar-baz/issues/123"), "en");
+        assert_eq!(to("v2.0.1 版本 3 月 15 日发布"), "en");
+        // 中文里的「・」「ー」和网络用语「の」不是日文。
+        assert_eq!(to("列夫・托尔斯泰是俄国作家"), "en");
+        assert_eq!(to("我の世界"), "en");
+        // 很短的文本。
+        assert_eq!(to("好"), "en");
+        assert_eq!(to("谢谢"), "en");
+        assert_eq!(to("OK"), "zh-Hans");
+        assert_eq!(to("hello"), "zh-Hans");
+        assert_eq!(to("42"), "zh-Hans");
+        // 英文里夹几个汉字（人名、引用）仍是英文。
+        assert_eq!(to("The word 你好 means hello in Chinese"), "zh-Hans");
+        assert_eq!(to("Meeting with 王小明 about the Q3 roadmap"), "zh-Hans");
+        // 英文里的代码、数字不影响方向。
+        assert_eq!(to("Call get_user_by_id(42) before 3pm"), "zh-Hans");
+        // 其他语言一律译成中文。
+        assert_eq!(to("私は学生です"), "zh-Hans");
+        assert_eq!(to("où est la gare"), "zh-Hans");
+        assert_eq!(to("안녕하세요"), "zh-Hans");
+    }
+
+    #[test]
     fn detects_source_language_for_the_caption() {
         // 结果下面写「中文 → 英文」：认错了会让用户以为模型理解错了原文。
         assert_eq!(detect_language("你好，世界"), Some("zh-Hans"));
@@ -989,12 +1045,25 @@ mod tests {
         // 面板每秒刷新一次结果：id 变了表单就会重建，用户改到一半的原文会被冲掉。
         let config = config_with(vec![model("a", "Claude", ModelKind::Anthropic)]);
         let a = form_item(&config, "", "选中 A", true, &history());
-        let b = form_item(&config, "", "选中 B", true, &history());
-        assert_eq!(a.id, b.id);
+        let again = form_item(&config, "", "选中 A", true, &history());
+        assert_eq!(a.id, again.id);
         assert_ne!(
             a.id,
             form_item(&config, "hello", "hello", false, &history()).id
         );
+    }
+
+    #[test]
+    fn new_selection_gets_a_new_form() {
+        // 用户反馈：选中新的一段再按 ⌥⇧T，翻译的还是上一次的内容（或空的）。启动器按 id 沿用表单状态，
+        // 进入范围时又会先用上一次留下的列表建表单；id 不随选中文字变，新原文就永远进不了表单。
+        let config = config_with(vec![model("a", "Claude", ModelKind::Anthropic)]);
+        let first = form_item(&config, "", "选中 A", true, &history());
+        let second = form_item(&config, "", "选中 B", true, &history());
+        let nothing = form_item(&config, "", "", false, &history());
+        assert_ne!(first.id, second.id);
+        assert_ne!(nothing.id, second.id, "上次没选中，这次选中了，也要换新表单");
+        assert_eq!(second.form.unwrap().fields[0].value, "选中 B");
     }
 
     #[test]
