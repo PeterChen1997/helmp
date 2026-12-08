@@ -6,6 +6,24 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.30] - 2026-12-08
+
+### Fixed
+
+- Translate Selection now always uses the text you just selected. Before, selecting new text and pressing the shortcut could sometimes translate the previous selection, or nothing.
+- The Chinese ⇄ English auto direction now follows what the text is mostly written in. Chinese with English terms, code, URLs or numbers is translated into English; Chinese that contains “・” or “の” is no longer mistaken for Japanese; English with a few Chinese words is still translated into Chinese.
+- The launcher panel no longer shows square shadow corners at the bottom, and its spacing is tighter (search bar 52 pt, rows 40 pt).
+- The panel no longer jumps while you type: the content stays pinned to the top, and file results no longer disappear and reappear with each keystroke.
+
+### 简体中文
+
+#### 修复
+
+- 划词翻译总是翻译刚选中的文字。之前选中新的一段再按快捷键，有时翻译的还是上一次的内容，或者是空的。
+- 中英互译的方向按原文主要用的语言来定：夹着英文术语、代码、链接或数字的中文译成英文；带「・」「の」的中文不再被当成日文；夹几个汉字的英文仍译成中文。
+- 启动器面板底部不再露出直角阴影，上下留白更紧凑（搜索栏 52 pt，行高 40 pt）。
+- 打字时面板不再跳动：内容贴顶不被拉伸，文件结果也不会每打一个字先消失再出现。
+
 ## [0.4.29] - 2026-12-06
 
 ### Fixed
