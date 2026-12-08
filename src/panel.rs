@@ -28,7 +28,7 @@ use objc2_foundation::{NSEdgeInsets, NSPoint, NSRect, NSSize};
 use crate::config::PanelScreen;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-/// 面板圆角，与设计稿一致（一行时 60 高、圆角 26，看起来近似胶囊）。
+/// 面板圆角：只有搜索栏时 52 高、圆角 26，正好是胶囊。
 pub const CORNER_RADIUS: f64 = 26.0;
 
 /// 把面板窗口改成圆角毛玻璃。在窗口创建后调用一次。
@@ -57,6 +57,7 @@ pub fn install_glass(window: &Window) {
         content.setFrame(glass.bounds());
         content.setAutoresizingMask(fill);
         glass.setContentView(Some(&content));
+        clip_to_corners(&glass);
         crate::trace::log("面板使用液态玻璃（NSGlassEffectView）");
     } else {
         let effect =
@@ -72,13 +73,35 @@ pub fn install_glass(window: &Window) {
         content.setAutoresizingMask(fill);
         effect.addSubview(&content);
     }
-    pin_contents_to_top(&content);
+    // GPUI 画画面的视图是 contentView 的子视图（gpui 把它 addSubview 进去），图层在它身上。
+    match find_gpui_view(&content) {
+        Some(gpui_view) => pin_contents_to_top(&gpui_view),
+        None => eprintln!("helmp: 面板里找不到 GPUI 视图，改尺寸时可能闪动"),
+    }
     ensure_text_input(&ns_window);
 
     ns_window.setOpaque(false);
     ns_window.setBackgroundColor(Some(&NSColor::clearColor()));
     ns_window.setHasShadow(true);
     ns_window.invalidateShadow();
+}
+
+/// 液态玻璃在 cornerRadius 之外还会画一圈矩形的边缘，窗口阴影按它算成直角，
+/// 从面板下面两个透明的圆角里露出来（阴影往下偏，底部最明显）。把玻璃的图层按同一圆角裁掉，
+/// 阴影就跟着圆角走。
+fn clip_to_corners(view: &NSView) {
+    view.setWantsLayer(true);
+    // SAFETY: NSView 的 layer 返回图层或 nil；setWantsLayer 之后玻璃视图一定有 CALayer。
+    let layer: Option<Retained<objc2::runtime::AnyObject>> = unsafe { objc2::msg_send![view, layer] };
+    let Some(layer) = layer else {
+        eprintln!("helmp: 玻璃视图没有图层，面板底角的阴影可能是直角");
+        return;
+    };
+    // SAFETY: cornerRadius（CGFloat）与 masksToBounds（BOOL）都是 CALayer 的属性。
+    unsafe {
+        let _: () = objc2::msg_send![&*layer, setCornerRadius: CORNER_RADIUS];
+        let _: () = objc2::msg_send![&*layer, setMasksToBounds: true];
+    }
 }
 
 /// 改窗口尺寸后 GPUI 要到下一帧才按新尺寸重画，这之间系统会先显示上一帧；Metal 图层默认把它
@@ -95,6 +118,7 @@ fn pin_contents_to_top(view: &NSView) {
     let top = objc2_foundation::NSString::from_str("top");
     // SAFETY: CALayer 的 contentsGravity 是 NSString 属性。
     unsafe { objc2::msg_send![&*layer, setContentsGravity: &*top] }
+    crate::trace::log("面板内容图层改为贴顶不拉伸");
 }
 
 /// 系统有没有液态玻璃（macOS 26+ 的 NSGlassEffectView）。环境变量 HELMP_NO_LIQUID_GLASS 可强制退回旧毛玻璃。

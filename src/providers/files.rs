@@ -507,6 +507,23 @@ impl Inner {
         }
     }
 
+    /// 还没搜完时先顶上的结果：缓存里最长的、是本次查询前缀的那次搜索（同一搜索范围）。
+    /// 打字是往后加字，前缀查询的结果基本覆盖本次，调用方再用匹配器筛一遍。
+    fn nearest_prefix(&self, settings: &Settings, query: &str) -> Option<Arc<Vec<Entry>>> {
+        let roots = format!("{:?}\n", settings.roots);
+        let state = self.state.lock().unwrap_or_else(|p| p.into_inner());
+        state
+            .cache
+            .iter()
+            .filter(|(_, at, _)| at.elapsed() < CACHE_TTL)
+            .filter_map(|(key, _, entries)| {
+                let cached = key.strip_prefix(&roots)?;
+                (!cached.is_empty() && query.starts_with(cached)).then_some((cached.len(), entries))
+            })
+            .max_by_key(|(len, _)| *len)
+            .map(|(_, entries)| entries.clone())
+    }
+
     fn run_search(&self, settings: &Settings, query: &str, key: String, generation: u64) {
         std::thread::sleep(DEBOUNCE);
         let current = || self.generation() == generation;
@@ -630,13 +647,21 @@ impl Files {
                 hits.insert(entry.path.clone(), (entry.clone(), score + RECENT_BONUS));
             }
         }
-        if let Some(found) = self.inner.search(settings, query, Self::wait(scoped)) {
-            for entry in found.iter() {
-                let score =
-                    matcher::score_candidate(query, &entry.candidate).unwrap_or(SPOTLIGHT_ONLY);
-                hits.entry(entry.path.clone())
-                    .or_insert_with(|| (entry.clone(), score));
-            }
+        // 本次的搜索还没回来（根搜索不等）就先用前缀查询的结果：不然每打一个字文件那组都会
+        // 消失再在一秒后的刷新里出现，面板跟着缩了又长。
+        let (found, exact) = match self.inner.search(settings, query, Self::wait(scoped)) {
+            Some(found) => (Some(found), true),
+            None => (self.inner.nearest_prefix(settings, query), false),
+        };
+        for entry in found.iter().flat_map(|found| found.iter()) {
+            let score = match matcher::score_candidate(query, &entry.candidate) {
+                Some(score) => score,
+                // 只有 Spotlight 自己解释得了的命中，必须是本次查询搜出来的。
+                None if exact => SPOTLIGHT_ONLY,
+                None => continue,
+            };
+            hits.entry(entry.path.clone())
+                .or_insert_with(|| (entry.clone(), score));
         }
         let mut hits: Vec<(Entry, u32)> = hits.into_values().collect();
         hits.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| b.0.when().cmp(&a.0.when())));
@@ -1145,6 +1170,60 @@ mod tests {
             .search(&settings, "repo", Duration::from_secs(1))
             .unwrap();
         assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    /// 按名称子串立刻返回固定文件、没有最近文件的后端。
+    struct Fixed(Vec<PathBuf>);
+
+    impl Backend for Fixed {
+        fn search(
+            &self,
+            _: &Path,
+            query: &str,
+            _: &(dyn Fn() -> bool + Sync),
+            _: usize,
+        ) -> Vec<PathBuf> {
+            self.0
+                .iter()
+                .filter(|path| path.to_string_lossy().contains(query))
+                .cloned()
+                .collect()
+        }
+
+        fn recent(&self, _: &Path, _: u32, _: usize) -> Vec<(PathBuf, Option<SystemTime>)> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn root_typing_keeps_the_prefix_results_until_the_new_search_returns() {
+        // 根搜索不等 Spotlight：接着打字时如果文件那组先空掉、一秒后才回来，面板会缩了又长。
+        // 新查询还没搜完时沿用前缀查询的结果，但只留仍然匹配的。
+        let files = Files::with_backend(
+            Box::new(Fixed(vec![
+                PathBuf::from("/r/report.pdf"),
+                PathBuf::from("/r/repair.md"),
+            ])),
+            no_settings,
+        );
+        let settings = Settings {
+            roots: vec![PathBuf::from("/r")],
+            rules: Vec::new(),
+            in_root: true,
+        };
+        let done = files
+            .inner
+            .search(&settings, "rep", Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(done.len(), 2);
+        let paths: Vec<_> = files
+            .hits(&settings, "repo", false)
+            .into_iter()
+            .map(|(entry, _)| entry.path)
+            .collect();
+        assert_eq!(paths, [PathBuf::from("/r/report.pdf")]);
+        // 换了个不以它为前缀的查询：旧结果不能顶上。
+        assert!(files.hits(&settings, "pdf", false).is_empty());
     }
 
     #[test]

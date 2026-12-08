@@ -3,7 +3,7 @@
 //! 720 × 520：顶部 60 搜索栏，底部 40 状态栏，中间三种视图之一——
 //! 列表 / 列表 + 详情 / 表单 + 详情。插件只给数据（`provider.rs`），这里负责全部渲染与按键。
 //!
-//! 根搜索固定宽 600：空输入时只有 60 高的搜索栏；打字后按结果向下长高，520 封顶。
+//! 根搜索固定宽 600：空输入时只有 52 高的搜索栏；打字后按结果向下长高，520 封顶。
 //! 进入范围（Tab）或展示执行结果时展开到 720 × 520，水平中心和顶边保持原位。
 //!
 //! 按键：↑↓ 选择，↵ 主操作，⌘K 操作菜单，次级操作自带快捷键，⇥ 进入选中项的扩展 / 切换范围内的筛选，
@@ -44,12 +44,12 @@ const PANEL_WIDTH: f32 = 720.;
 const PANEL_MAX_HEIGHT: f32 = 520.;
 /// 根搜索的尺寸（设计稿方向 A「尺寸与行为说明」，单位 pt）。高度按这些数算出来，渲染也用同一组数，
 /// 两边不一致时列表会被截掉一截或下面空一截。
-const SEARCH_BAR_HEIGHT: f32 = 60.;
-const COMPACT_ROW_HEIGHT: f32 = 44.;
-const COMPACT_SECTION_HEIGHT: f32 = 26.;
-const COMPACT_LIST_TOP: f32 = 6.;
-const COMPACT_LIST_BOTTOM: f32 = 10.;
-const NO_RESULTS_HEIGHT: f32 = 52.;
+const SEARCH_BAR_HEIGHT: f32 = 52.;
+const COMPACT_ROW_HEIGHT: f32 = 40.;
+const COMPACT_SECTION_HEIGHT: f32 = 24.;
+const COMPACT_LIST_TOP: f32 = 4.;
+const COMPACT_LIST_BOTTOM: f32 = 8.;
+const NO_RESULTS_HEIGHT: f32 = 44.;
 /// 列表超出 520 后，底部渐隐的高度。
 const COMPACT_FADE: f32 = 36.;
 /// ⌘K 菜单在根搜索里离面板下沿的距离（没有底栏）。
@@ -1905,10 +1905,10 @@ fn actions_menu_height(rows: usize) -> f32 {
 }
 
 /// 根搜索（精简形态）的面板高度（CARM-862）。
-/// - 空输入：只有搜索栏 60；
+/// - 空输入：只有搜索栏 52；
 /// - 刚打字、结果还没回来（`ready = false`）：先保持 `previous`，免得闪一下「没有结果」或先缩再长；
-/// - 没有结果：多一行 52 的提示；
-/// - 有结果：60 + 列表实际高度，520 封顶（超出后列表内部滚动）；
+/// - 没有结果：多一行 44 的提示；
+/// - 有结果：52 + 列表实际高度，520 封顶（超出后列表内部滚动）；
 /// - ⌘K 菜单开着（`menu_rows`）：至少要放得下菜单。
 fn compact_height(
     query_blank: bool,
@@ -2376,7 +2376,7 @@ impl Launcher {
             .flex()
             .items_center()
             .gap(px(10.))
-            // 根搜索：固定 44 一行（面板高度按行数算），副标题跟在标题后面。
+            // 根搜索：固定 40 一行（面板高度按行数算），副标题跟在标题后面。
             .when(compact, |row| row.h(px(COMPACT_ROW_HEIGHT)))
             .when(!compact, |row| row.min_h(px(if two_line { 48. } else { 44. })).py(px(4.)))
             // 结果列表是可滚动的纵向 flex：不禁止收缩的话，结果一多每行就被压扁到 min_h，
@@ -2630,6 +2630,8 @@ impl Launcher {
                     .right_0()
                     .bottom_0()
                     .h(px(COMPACT_FADE))
+                    // 渐隐层几乎不透明，不跟面板一样裁圆角的话，面板下面两个角会露出直角。
+                    .rounded_b(px(crate::panel::CORNER_RADIUS as f32))
                     .bg(linear_gradient(
                         180.,
                         linear_color_stop(fade(0.), 0.),
@@ -2988,7 +2990,7 @@ impl Launcher {
             .gap(px(12.))
             .h(px(SEARCH_BAR_HEIGHT))
             .px(px(20.))
-            // 分隔线一直占着 1px（不显示时透明）：否则它出现时 60 高的栏里内容上移半个像素，打字时搜索栏跟着跳。
+            // 分隔线一直占着 1px（不显示时透明）：否则它出现时搜索栏里内容上移半个像素，打字时搜索栏跟着跳。
             .border_b_1()
             .border_color(if separated { pal.separator } else { transparent_black() })
             .children(theme_banner(pal))
@@ -3422,14 +3424,14 @@ mod tests {
 
     #[test]
     fn root_search_height_follows_the_rows_and_caps_at_520() {
-        // 设计稿「少量结果」：最佳匹配 1 行 + 应用 2 行 = 60 + 6 + 2×26 + 3×44 + 10 = 260。
+        // 设计稿「少量结果」：最佳匹配 1 行 + 应用 2 行 = 52 + 4 + 2×24 + 3×40 + 8 = 232。
         // 算错了列表就会被截掉一截，或者下面空出一截。
-        assert_eq!(compact_height(false, true, 2, 3, None, 60.), 260.);
+        assert_eq!(compact_height(false, true, 2, 3, None, 52.), 232.);
         // 结果多：520 封顶，列表在里面滚动。
-        assert_eq!(compact_height(false, true, 5, 30, None, 60.), PANEL_MAX_HEIGHT);
-        // ⌘K 菜单开着：面板至少要放得下菜单（3 个动作 = 60 + 126 + 20），否则菜单被裁掉。
-        assert_eq!(compact_height(false, true, 1, 1, Some(3), 60.), 206.);
-        assert_eq!(compact_height(false, true, 1, 1, Some(30), 60.), PANEL_MAX_HEIGHT);
+        assert_eq!(compact_height(false, true, 5, 30, None, 52.), PANEL_MAX_HEIGHT);
+        // ⌘K 菜单开着：面板至少要放得下菜单（3 个动作 = 52 + 126 + 20），否则菜单被裁掉。
+        assert_eq!(compact_height(false, true, 1, 1, Some(3), 52.), 198.);
+        assert_eq!(compact_height(false, true, 1, 1, Some(30), 52.), PANEL_MAX_HEIGHT);
     }
 
     #[test]

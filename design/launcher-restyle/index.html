@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Helmp 启动器样式 · 方案对比</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    width: 1340px;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+    background: #111; color: #eee; padding: 32px; -webkit-font-smoothing: antialiased;
+  }
+  h1 { font-size: 22px; font-weight: 600; margin-bottom: 6px; }
+  .lead { color: #999; font-size: 13px; margin-bottom: 28px; }
+  section { margin-bottom: 40px; }
+  section > h2 { font-size: 17px; font-weight: 600; margin-bottom: 4px; }
+  section > p { color: #aaa; font-size: 13px; margin-bottom: 14px; line-height: 1.6; max-width: 1240px; }
+  .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
+  /* 桌面壁纸：近似 Tahoe 默认壁纸的冷暖渐变，让毛玻璃有东西可透 */
+  .stage { position: relative; height: 470px; border-radius: 14px; overflow: hidden; padding-top: 56px; display: flex; justify-content: center; align-items: flex-start; }
+  .stage.light { background:
+      radial-gradient(60% 70% at 15% 20%, #7fb3ff 0%, transparent 60%),
+      radial-gradient(50% 60% at 85% 30%, #ffb27a 0%, transparent 60%),
+      radial-gradient(70% 70% at 50% 100%, #c58bff 0%, transparent 60%), #dfe7f5; }
+  .stage.dark { background:
+      radial-gradient(60% 70% at 15% 20%, #1d4fa8 0%, transparent 60%),
+      radial-gradient(50% 60% at 85% 30%, #8a3d1c 0%, transparent 60%),
+      radial-gradient(70% 70% at 50% 100%, #4b237f 0%, transparent 60%), #0d1222; }
+  .stage::after { /* 几块「窗口」形状，检验透明度与阴影 */
+    content: ""; position: absolute; left: 6%; top: 210px; width: 44%; height: 220px; border-radius: 12px;
+    background: rgba(255,255,255,.55); z-index: 0; }
+  .stage.dark::after { background: rgba(40,44,56,.7); }
+  .stage > * { position: relative; z-index: 1; }
+
+  .light { --fg:#1d1d1f; --muted:#6e6e73; --faint:rgba(0,0,0,.42); }
+  .dark  { --fg:#f5f5f7; --muted:#a1a1a6; --faint:rgba(255,255,255,.45); }
+
+  .panel { width: 600px; color: var(--fg); }
+  .bar { display: flex; align-items: center; gap: 12px; height: 60px; padding: 0 20px; }
+  .bar .q { font-size: 22px; flex: 1; letter-spacing: -.2px; }
+  .bar .q .caret { display: inline-block; width: 2px; height: 24px; background: #0a84ff; vertical-align: -4px; margin-left: 1px; }
+  .bar svg { flex: none; }
+  .list { padding: 6px 8px 8px; }
+  .sec { font-size: 11.5px; font-weight: 600; color: var(--muted); height: 26px; display: flex; align-items: flex-end; padding: 0 10px 5px; }
+  .row { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 10px; border-radius: 10px; font-size: 14px; }
+  .row .t { font-weight: 500; }
+  .row .s { color: var(--muted); font-size: 12.5px; margin-left: 6px; }
+  .row .r { margin-left: auto; display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .kbd { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; font-size: 11px; font-weight: 500; }
+  .ico { width: 28px; height: 28px; border-radius: 7px; flex: none; display: grid; place-items: center; color: #fff; font-size: 14px; font-weight: 700; }
+  .ico.safari { background: radial-gradient(circle at 50% 50%, #fff 0 30%, transparent 31%), linear-gradient(160deg,#4fc3ff,#1166e8); position: relative; }
+  .ico.safari::after { content:""; position:absolute; width: 3px; height: 16px; background: linear-gradient(#ff3b30 50%, #c7c7cc 50%); transform: rotate(45deg); border-radius: 2px; }
+  .ico.tp { background: linear-gradient(160deg,#a259ff,#5b2bd6); }
+  .ico.doc { background: linear-gradient(160deg,#f2f2f7,#d1d1d6); color:#6e6e73; font-size: 11px; }
+  .ico.web { background: linear-gradient(160deg,#34c759,#1f9e44); }
+  .ico.set { background: linear-gradient(160deg,#8e8e93,#5a5a5e); }
+
+  /* ---------- 现状（按代码还原） ---------- */
+  .cur { border-radius: 26px; backdrop-filter: blur(24px) saturate(170%); -webkit-backdrop-filter: blur(24px) saturate(170%);
+         box-shadow: 0 0 0 .5px rgba(0,0,0,.45), 0 22px 48px rgba(0,0,0,.45); }
+  .light .cur { background: rgba(246,246,248,.5); }
+  .dark  .cur { background: rgba(38,38,41,.6); }
+  .cur .bar { border-bottom: 1px solid; }
+  .light .cur .bar { border-color: rgba(0,0,0,.08); }
+  .dark  .cur .bar { border-color: rgba(255,255,255,.1); }
+  .cur .row.on { background: #0b63e5; color: #fff; }
+  .cur .row.on .s, .cur .row.on .r { color: rgba(255,255,255,.88); }
+  .cur .kbd { border: 1px solid currentColor; opacity: .85; }
+
+  /* ---------- A：Tahoe 原生（搜索胶囊 + 分离结果卡） ---------- */
+  .glass { backdrop-filter: blur(30px) saturate(190%); -webkit-backdrop-filter: blur(30px) saturate(190%); }
+  .light .glass { background: rgba(255,255,255,.58);
+     box-shadow: inset 0 1px 0 rgba(255,255,255,.85), inset 0 0 0 .5px rgba(255,255,255,.55),
+                 0 0 0 .5px rgba(0,0,0,.06), 0 1px 3px rgba(0,0,0,.06), 0 14px 40px rgba(20,30,60,.16); }
+  .dark .glass { background: rgba(36,36,40,.55);
+     box-shadow: inset 0 1px 0 rgba(255,255,255,.14), inset 0 0 0 .5px rgba(255,255,255,.10),
+                 0 0 0 .5px rgba(0,0,0,.5), 0 1px 3px rgba(0,0,0,.25), 0 18px 48px rgba(0,0,0,.42); }
+  .a > .glass:first-child { border-radius: 30px; }
+  .a .card { margin-top: 8px; border-radius: 24px; }
+  .a .list { padding: 6px 8px 8px; }
+  .light .a .row.on { background: rgba(0,0,0,.065); }
+  .dark  .a .row.on { background: rgba(255,255,255,.11); }
+  .a .row.on .r { color: var(--fg); }
+  .light .a .kbd { background: rgba(0,0,0,.07); color: var(--muted); }
+  .dark  .a .kbd { background: rgba(255,255,255,.12); color: var(--muted); }
+
+  /* ---------- B：Raycast 式（紧凑一体 + 底部操作栏） ---------- */
+  .b { border-radius: 14px; backdrop-filter: blur(40px) saturate(160%); -webkit-backdrop-filter: blur(40px) saturate(160%); overflow: hidden; }
+  .light .b { background: rgba(250,250,252,.86);
+     box-shadow: inset 0 0 0 1px rgba(255,255,255,.7), 0 0 0 .5px rgba(0,0,0,.14), 0 24px 64px rgba(20,30,60,.22); }
+  .dark .b { background: rgba(26,26,28,.86);
+     box-shadow: inset 0 0 0 1px rgba(255,255,255,.07), inset 0 1px 0 rgba(255,255,255,.08), 0 0 0 .5px rgba(0,0,0,.7), 0 24px 64px rgba(0,0,0,.5); }
+  .b .bar { height: 56px; }
+  .b .bar .q { font-size: 18px; }
+  .light .b .bar { border-bottom: 1px solid rgba(0,0,0,.07); }
+  .dark  .b .bar { border-bottom: 1px solid rgba(255,255,255,.07); }
+  .b .row { height: 40px; border-radius: 8px; }
+  .light .b .row.on { background: rgba(0,0,0,.055); }
+  .dark  .b .row.on { background: rgba(255,255,255,.08); }
+  .b .foot { height: 40px; display: flex; align-items: center; gap: 10px; padding: 0 12px 0 16px; font-size: 12px; color: var(--muted); }
+  .light .b .foot { border-top: 1px solid rgba(0,0,0,.07); background: rgba(0,0,0,.02); }
+  .dark  .b .foot { border-top: 1px solid rgba(255,255,255,.07); background: rgba(255,255,255,.02); }
+  .b .foot .act { margin-left: auto; display: flex; align-items: center; gap: 6px; color: var(--fg); }
+  .b .foot .sep { width: 1px; height: 14px; background: currentColor; opacity: .2; margin: 0 4px; }
+  .light .b .kbd { background: rgba(0,0,0,.07); color: var(--muted); }
+  .dark  .b .kbd { background: rgba(255,255,255,.1); color: var(--muted); }
+  .b .logo { width: 18px; height: 18px; border-radius: 5px; background: linear-gradient(160deg,#ff8a5b,#ff4f6d); }
+
+  /* ---------- C：一体精修（保留现在的结构，换材质与选中态） ---------- */
+  .c { border-radius: 22px; }
+  .c .bar { position: relative; }
+  .c .bar::after { content:""; position:absolute; left: 20px; right: 20px; bottom: 0; height: 1px; }
+  .light .c .bar::after { background: rgba(0,0,0,.07); }
+  .dark  .c .bar::after { background: rgba(255,255,255,.08); }
+  .light .c .row.on { background: rgba(10,132,255,.13); }
+  .dark  .c .row.on { background: rgba(10,132,255,.26); }
+  .c .row.on .r { color: #0a84ff; font-weight: 500; }
+  .dark .c .row.on .r { color: #64aaff; }
+  .light .c .kbd { background: rgba(0,0,0,.07); color: var(--muted); }
+  .dark  .c .kbd { background: rgba(255,255,255,.12); color: var(--muted); }
+  .c .row.on .kbd { background: rgba(10,132,255,.18); color: inherit; }
+
+  .notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 12px; font-size: 12.5px; color: #bbb; line-height: 1.7; }
+  .notes b { color: #eee; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>Helmp 启动器样式 · 方案对比</h1>
+<div class="lead">每个方案左边浅色、右边深色；面板宽 600（与现在相同），示例查询「saf」。2026-12-08</div>
+
+<template id="search">
+  <div class="bar">
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--muted)"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg>
+    <div class="q">saf<span class="caret"></span></div>
+  </div>
+</template>
+<template id="rows">
+  <div class="list">
+    <div class="sec">应用</div>
+    <div class="row on"><div class="ico safari"></div><span class="t">Safari</span><span class="s">/Applications</span><span class="r">打开 <span class="kbd">↵</span> <span class="kbd">⌘K</span></span></div>
+    <div class="row"><div class="ico tp">S</div><span class="t">Safari Technology Preview</span><span class="r">应用</span></div>
+    <div class="sec">文件与网页</div>
+    <div class="row"><div class="ico doc">MD</div><span class="t">safari-扩展笔记.md</span><span class="s">~/Documents</span><span class="r">昨天</span></div>
+    <div class="row"><div class="ico set">⚙</div><span class="t">Safari 设置</span><span class="r">系统设置</span></div>
+    <div class="row"><div class="ico web">G</div><span class="t">在网上搜索「saf」</span><span class="r">Google</span></div>
+  </div>
+</template>
+
+<section>
+  <h2>现状（按代码还原，供对照）</h2>
+  <p>问题：选中行是一整块实心蓝（#0b63e5），在毛玻璃上很跳；系统窗口阴影在透明窗口上会描出一圈偏硬的深色外轮廓，阴影又重又集中；分隔线通栏、贴边；26pt 大圆角配上 600 宽，看起来更像一颗药丸，不太像 macOS 面板。</p>
+  <div class="pair">
+    <div class="stage light"><div class="panel cur" data-fill></div></div>
+    <div class="stage dark"><div class="panel cur" data-fill></div></div>
+  </div>
+</section>
+
+<section>
+  <h2>方案 A · Tahoe 原生：搜索胶囊 + 分离的结果卡（推荐）</h2>
+  <p>参考 macOS 26 的 Spotlight。空输入时只有一颗胶囊，结果出现时在下方 8pt 处展开一张独立的玻璃卡片。选中态改成中性灰色的圆角底，文字颜色不变。不用硬边框：上沿一道 1px 内高光，外面再加 0.5px 的极淡描边。阴影分两层：一层贴身的接触阴影，一层大范围柔和扩散。</p>
+  <div class="pair">
+    <div class="stage light"><div class="panel a"><div class="glass" data-search></div><div class="glass card" data-rows></div></div></div>
+    <div class="stage dark"><div class="panel a"><div class="glass" data-search></div><div class="glass card" data-rows></div></div></div>
+  </div>
+</section>
+
+<section>
+  <h2>方案 B · Raycast 式：紧凑一体 + 底部操作栏</h2>
+  <p>一个 14pt 圆角的面板，底色更实，只有轻微模糊，内侧一圈 1px 的半透明细边。行高 40，选中态是很淡的灰色底。回车和 ⌘K 统一放到底部操作栏，结果行右边只显示类型。信息密度高、偏工具感；代价是比现在多一条 40 高的底栏，而且基本放弃液态玻璃的通透感。</p>
+  <div class="pair">
+    <div class="stage light"><div class="panel b" data-fill data-foot></div></div>
+    <div class="stage dark"><div class="panel b" data-fill data-foot></div></div>
+  </div>
+</section>
+
+<section>
+  <h2>方案 C · 一体精修：结构不变，只换材质与选中态</h2>
+  <p>保留现在的单面板结构，圆角 26 改成 22。玻璃、内高光和双层阴影跟方案 A 一样。分隔线左右各缩进 20，选中态改成 13% 透明度的系统蓝，回车提示用蓝字。改动最小，能看出还是现在的 Helmp，只是更细腻。</p>
+  <div class="pair">
+    <div class="stage light"><div class="panel c glass" data-fill></div></div>
+    <div class="stage dark"><div class="panel c glass" data-fill></div></div>
+  </div>
+  <div class="notes">
+    <div><b>A 的实现成本：</b>一个透明窗口里放两块 NSGlassEffectView（用 NSGlassEffectContainerView 包起来，两块玻璃靠近时会有融合效果），GPUI 内容层分成上下两段。是三个方案里改动最大的，也最像系统自带的。</div>
+    <div><b>B 的实现成本：</b>换掉液态玻璃，改成 NSVisualEffectView 加深色底，新增底栏组件，选中行右侧的提示挪到底栏。工作量中等。</div>
+    <div><b>C 的实现成本：</b>只改 style.rs 的配色、panel.rs 的圆角和阴影，以及 launcher.rs 的选中态和分隔线，大约半天，风险最小。</div>
+  </div>
+</section>
+
+<script>
+  const s = document.getElementById('search').innerHTML, r = document.getElementById('rows').innerHTML;
+  document.querySelectorAll('[data-fill]').forEach(el => el.innerHTML = s + r + (el.hasAttribute('data-foot')
+    ? '<div class="foot"><div class="logo"></div>Helmp<div class="act">打开 <span class="kbd">↵</span><span class="sep"></span>操作 <span class="kbd">⌘K</span></div></div>' : ''));
+  document.querySelectorAll('[data-search]').forEach(el => el.innerHTML = s);
+  document.querySelectorAll('[data-rows]').forEach(el => el.innerHTML = r);
+  // B 的结果行右侧只留类型，回车提示交给底栏
+  document.querySelectorAll('.b .row.on .r').forEach(el => el.textContent = '应用');
+</script>
+</body>
+</html>
