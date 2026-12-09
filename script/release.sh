@@ -73,7 +73,14 @@ step "构建并打包 Helmp $version"
 run bash script/bundle.sh release >/dev/null
 
 step "上传调试符号到 Sentry（own-tay/helmp）"
+# 0.4.27 的 dSYM 没进 Sentry，崩溃栈全成了 __mh_execute_header（CARM-1052）：
+# 上传前核对 dSYM 与要发的二进制是同一次构建（UUID 相同），对不上就停，不发一个符号化不了的包。
+bin_uuid="$(dwarfdump --uuid "$app/Contents/MacOS/helmp" | awk '{ print $2; exit }')"
+dsym_uuids="$(dwarfdump --uuid target/release/helmp.dSYM | awk '{ print $2 }')"
+[[ -n "$bin_uuid" ]] || fail "读不到 $app 的 UUID"
+grep -qx "$bin_uuid" <<<"$dsym_uuids" || fail "dSYM（${dsym_uuids//$'\n'/ }）和二进制（$bin_uuid）不是同一次构建"
 run sentry-cli debug-files upload --org own-tay --project helmp --wait target/release/helmp.dSYM
+echo "   dSYM 已上传：$bin_uuid"
 
 step "Developer ID 签名（hardened runtime + 时间戳）"
 run codesign --force --options runtime --timestamp --entitlements resources/Helmp.entitlements \

@@ -208,6 +208,23 @@ pub enum FocusCheck {
     Recovered,
     /// 退回之后面板仍不是 key window。
     Lost,
+    /// 退回之后仍不是 key，但前台是锁屏 / 登录窗口或系统授权框（见 [`system_owns_keyboard`]）：
+    /// 键盘被系统占着，任何 App 都拿不到，属预期，不是 Helmp 的缺陷（CARM-1052）。
+    SystemFront,
+}
+
+/// 前台是这些系统进程时，键盘归系统，面板拿不到 key 是预期的（CARM-1052）：
+/// 锁屏 / 登录窗口 / 快速切换用户由 loginwindow 画，管理员授权框由 SecurityAgent 画。
+pub fn system_owns_keyboard(frontmost: &str) -> bool {
+    matches!(frontmost, "com.apple.loginwindow" | "com.apple.SecurityAgent")
+}
+
+fn frontmost_bundle_id() -> String {
+    objc2_app_kit::NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .and_then(|app| app.bundleIdentifier())
+        .map(|id| id.to_string())
+        .unwrap_or_default()
 }
 
 /// 键盘按键此刻会不会进面板：面板必须是 key window，并且要么是非激活面板（不需要激活也收键盘），
@@ -261,11 +278,7 @@ pub fn focus_state(window: &Window) -> String {
     let Some(ns_window) = ns_window(window) else {
         return "no-ns-window".into();
     };
-    let front = objc2_app_kit::NSWorkspace::sharedWorkspace()
-        .frontmostApplication()
-        .and_then(|app| app.bundleIdentifier())
-        .map(|id| id.to_string())
-        .unwrap_or_default();
+    let front = frontmost_bundle_id();
     format!(
         "key={} app_active={} nonactivating={} input_current={} frontmost={front}",
         ns_window.isKeyWindow(),
@@ -286,7 +299,7 @@ pub fn focus_state(window: &Window) -> String {
 /// 非激活面板不需要 App 到前台也能成为 key window（Spotlight 式），键盘回到面板。
 /// 收起时 [`hide`] 去掉这个样式，下次唤起照常先激活 App。窗口和 App 都对、只是系统输入上下文
 /// 不是面板的，就重新设一次第一响应者。两种情况都会经调用方记 `panel.not_key`：自愈的只留 breadcrumb，
-/// 仍拿不到键盘的才报 Sentry error。
+/// 仍拿不到键盘的才报 Sentry error；前台是锁屏 / 授权框时（[`FocusCheck::SystemFront`]）也只留 breadcrumb。
 pub fn verify_focus(window: &Window) -> FocusCheck {
     let Some(ns_window) = ns_window(window) else {
         return FocusCheck::Lost;
@@ -306,6 +319,8 @@ pub fn verify_focus(window: &Window) -> FocusCheck {
     }
     if has_keyboard(window) {
         FocusCheck::Recovered
+    } else if system_owns_keyboard(&frontmost_bundle_id()) {
+        FocusCheck::SystemFront
     } else {
         FocusCheck::Lost
     }

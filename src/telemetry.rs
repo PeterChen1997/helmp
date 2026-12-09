@@ -213,7 +213,8 @@ pub fn panel_resize_failed(detail: &str) {
 /// 只带核对结果、范围 id 和焦点状态（key / 激活 / 前台 App 的 bundle id），不带搜索词与剪贴板内容。
 /// 一次运行最多报 20 次，免得某台机器上每次唤起都被拒时刷屏。
 /// 已自愈（`Recovered`）是系统偶尔不让 Helmp 到前台的预期状态，只记 breadcrumb，不再以 warning 建 Sentry issue；
-/// 退回后仍拿不到键盘（`Lost`）用户就打不了字，仍报 error（CARM-1004）。
+/// 退回后仍拿不到键盘（`Lost`）用户就打不了字，仍报 error（CARM-1004）；
+/// 但前台是锁屏 / 登录窗口或系统授权框（`SystemFront`）时键盘本就归系统，只记 breadcrumb（CARM-1052）。
 pub fn panel_focus_failed(check: crate::panel::FocusCheck, scope: Option<&str>, state: &str) {
     static REPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let recovered = check == crate::panel::FocusCheck::Recovered;
@@ -238,12 +239,15 @@ pub fn panel_focus_failed(check: crate::panel::FocusCheck, scope: Option<&str>, 
     );
 }
 
-/// `panel.not_key` 的级别（CARM-494 / CARM-1004）：已自愈（`Recovered`）和正常（`Ok`）不建 issue，
-/// 返回 None；退回后仍拿不到键盘（`Lost`）才是真问题，仍记 error。
+/// `panel.not_key` 的级别（CARM-494 / CARM-1004 / CARM-1052）：已自愈（`Recovered`）、正常（`Ok`）
+/// 和键盘归系统（`SystemFront`，锁屏 / 授权框在前台）不建 issue，返回 None；
+/// 退回后仍拿不到键盘（`Lost`）才是真问题，仍记 error。
 fn panel_focus_level(check: crate::panel::FocusCheck) -> Option<sentry::Level> {
     match check {
         crate::panel::FocusCheck::Lost => Some(sentry::Level::Error),
-        crate::panel::FocusCheck::Ok | crate::panel::FocusCheck::Recovered => None,
+        crate::panel::FocusCheck::Ok
+        | crate::panel::FocusCheck::Recovered
+        | crate::panel::FocusCheck::SystemFront => None,
     }
 }
 
@@ -689,6 +693,19 @@ mod tests {
         assert_eq!(panel_focus_level(FocusCheck::Recovered), None);
         assert_eq!(panel_focus_level(FocusCheck::Ok), None);
         assert_eq!(panel_focus_level(FocusCheck::Lost), Some(sentry::Level::Error));
+        // 锁屏 / 登录窗口在前台时谁都拿不到键盘（HELMP-6，frontmost=com.apple.loginwindow），不是缺陷。
+        assert_eq!(panel_focus_level(FocusCheck::SystemFront), None);
+    }
+
+    #[test]
+    fn only_lock_screen_and_auth_prompt_count_as_system_keyboard() {
+        // 只有系统锁屏 / 授权框能把「拿不到键盘」降级；普通 App 在前台时拿不到仍是 Helmp 的问题，要报 error。
+        use crate::panel::system_owns_keyboard;
+        assert!(system_owns_keyboard("com.apple.loginwindow"));
+        assert!(system_owns_keyboard("com.apple.SecurityAgent"));
+        assert!(!system_owns_keyboard("com.apple.finder"));
+        assert!(!system_owns_keyboard("com.google.Chrome"));
+        assert!(!system_owns_keyboard(""));
     }
 
     #[test]
