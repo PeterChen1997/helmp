@@ -6,6 +6,20 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.31] - 2026-12-09
+
+### Fixed
+
+- When the screen is locked or a system authorization dialog is in front, the launcher no longer reports a false keyboard-focus error; macOS owns the keyboard in that case.
+- Crash reports from release builds are symbolicated reliably: the release script now checks that the uploaded debug symbols match the shipped binary.
+
+### 简体中文
+
+#### 修复
+
+- 锁屏或系统授权框在前台时，启动器不再误报「拿不到键盘」的错误（这时键盘本来就归系统）。
+- 正式包的崩溃报告堆栈稳定可读：发版脚本会核对上传的调试符号与发布的二进制是同一次构建。
+
 ## [0.4.30] - 2026-12-08
 
 ### Fixed
