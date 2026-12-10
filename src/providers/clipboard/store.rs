@@ -550,6 +550,9 @@ impl Store {
             .context(tr("清空剪贴板历史", "Couldn’t clear clipboard history"))?;
         transaction.execute("DELETE FROM skipped_copies", [])?;
         transaction.commit()?;
+        // DELETE 只把页标成空闲，正文还原样留在文件里。清空是「这些我不想留了」：把库重写一遍。
+        self.conn
+            .execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")?;
         let entries = match fs::read_dir(&self.images_dir) {
             Ok(entries) => entries,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(removed),
@@ -819,6 +822,25 @@ pub(crate) mod tests {
         assert!(store.load_all(10).unwrap().is_empty());
         assert!(!store.image_path(&img).exists());
         assert_eq!(store.stats(&dir.0).unwrap().0, 0);
+    }
+
+    #[test]
+    fn clear_leaves_no_copied_text_in_the_database_files() {
+        // 清空之后，复制过的密码、验证码不能还以明文躺在 sqlite 的空闲页或 WAL 里。
+        let dir = TempDir::new("clear-disk");
+        let mut store = Store::open(&dir.0).unwrap();
+        let secret = "hunter2-correct-horse-battery-staple";
+        store.add(text(secret), None, 1).unwrap();
+        let on_disk = || {
+            let mut bytes = Vec::new();
+            for name in [DB_FILE.to_string(), format!("{DB_FILE}-wal")] {
+                bytes.extend(fs::read(dir.0.join(name)).unwrap_or_default());
+            }
+            bytes.windows(secret.len()).any(|window| window == secret.as_bytes())
+        };
+        assert!(on_disk(), "写入后正文应当在库文件里，否则这个测试什么也没验");
+        store.clear().unwrap();
+        assert!(!on_disk());
     }
 
     #[test]
