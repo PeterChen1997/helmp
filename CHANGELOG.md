@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.32] - 2026-12-10
+
 ### Fixed
 
 - "Quit Helmp" in the launcher now quits the same way as the menu bar does: sticky notes you just edited are saved, a running recording is finished and helper processes are stopped. Before, an edit made in the last half second could be lost.
@@ -750,7 +752,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.31...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.32...HEAD
+[0.4.32]: https://github.com/PeterChen1997/helmp/compare/v0.4.31...v0.4.32
 [0.4.31]: https://github.com/PeterChen1997/helmp/compare/v0.4.30...v0.4.31
 [0.4.30]: https://github.com/PeterChen1997/helmp/compare/v0.4.29...v0.4.30
 [0.4.29]: https://github.com/PeterChen1997/helmp/compare/v0.4.28...v0.4.29
