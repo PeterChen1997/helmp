@@ -153,8 +153,6 @@ pub fn language_english(code: &str) -> Option<&'static str> {
 }
 
 /// 设置窗口「模型」页的视图。设置窗口创建一次后复用。
-// 设置窗口由另一个子任务实现，合并后才有调用方；在此之前别让整页代码报 dead_code。
-#[allow(dead_code)]
 pub fn settings_pane(window: &mut Window, cx: &mut App) -> AnyView {
     cx.new(|cx| pane::ModelsPane::new(window, cx)).into()
 }

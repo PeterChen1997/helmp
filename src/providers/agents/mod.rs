@@ -569,7 +569,7 @@ mod tests {
     /// 本机真实会话的列表与详情（只读 ~/.claude、~/.codex）：
     /// `cargo test agents::tests::dump_real -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "读本机真实的 agent 会话，只用来人工查看输出"]
     fn dump_real_sessions() {
         let agents = Agents::default();
         agents.start().unwrap();

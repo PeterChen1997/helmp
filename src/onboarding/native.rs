@@ -26,6 +26,7 @@ use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize, NSStr
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use super::placement::{Rect, SettingsState, WindowInfo, flip_y, settings_state};
+use crate::permissions::{number, object_for};
 
 /// Ventura 起改名为「系统设置」，bundle id 一直没变；按 bundle id 判断，不按本地化的进程名。
 const SETTINGS_BUNDLE_ID: &str = "com.apple.systempreferences";
@@ -86,20 +87,6 @@ fn read_windows() -> Option<Vec<WindowInfo>> {
         });
     }
     Some(windows)
-}
-
-fn object_for(dict: &AnyObject, key: &str) -> Option<Retained<AnyObject>> {
-    let key = NSString::from_str(key);
-    // SAFETY: `dict` 是 CGWindowList 返回的 NSDictionary；objectForKey: 返回自动释放的对象或 nil。
-    unsafe { msg_send![dict, objectForKey: &*key] }
-}
-
-fn number(dict: &AnyObject, key: &str) -> Option<f64> {
-    let value = object_for(dict, key)?;
-    // SAFETY: 这些键的值都是 NSNumber；先确认响应 doubleValue 再调用。
-    let responds: bool =
-        unsafe { msg_send![&*value, respondsToSelector: objc2::sel!(doubleValue)] };
-    responds.then(|| unsafe { msg_send![&*value, doubleValue] })
 }
 
 // ---------------------------------------------------------------- 屏幕与面板

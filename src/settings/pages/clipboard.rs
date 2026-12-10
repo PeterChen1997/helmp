@@ -14,14 +14,6 @@ use crate::settings::system;
 use crate::settings::widgets::{self, MenuChoice};
 use crate::style::Palette;
 
-/// 清空全部剪贴板历史的实现。剪贴板插件目前没有对外的清空接口，按钮保持禁用；
-/// 接口就绪后把这里换成 `Some(crate::providers::clipboard::clear_all)` 即可（见报告）。
-const CLEAR_HISTORY: Option<fn() -> anyhow::Result<()>> = Some(clear_history);
-
-fn clear_history() -> anyhow::Result<()> {
-    crate::providers::clipboard::clear_history().map(|_| ())
-}
-
 /// 「共 3,482 条 · 占用 46 MB」。读不到时不显示，原因打到 stderr。
 fn stats_label() -> Option<String> {
     match crate::providers::clipboard::history_stats() {
@@ -206,21 +198,12 @@ impl SettingsView {
                     .child(widgets::danger_button(
                         "clip-clear",
                         tr("清空全部历史…", "Clear All History…"),
-                        CLEAR_HISTORY.is_none(),
+                        false,
                         pal,
                         cx.listener(|this, _: &ClickEvent, window, cx| {
                             this.confirm_clear_history(window, cx)
                         }),
                     ))
-                    .when(CLEAR_HISTORY.is_none(), |el| {
-                        el.child(widgets::help_text(
-                            tr(
-                                "剪贴板插件尚未提供清空接口",
-                                "The clipboard extension can't clear history yet.",
-                            ),
-                            pal,
-                        ))
-                    })
                     .when_some(stats_label(), |el, label| {
                         el.child(widgets::help_text(label, pal))
                     }),
@@ -366,9 +349,6 @@ impl SettingsView {
 
     /// 二次确认后清空（GPUI Kit 的 AlertDialog）。
     fn confirm_clear_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(clear) = CLEAR_HISTORY else {
-            return;
-        };
         let this = cx.entity().downgrade();
         window.open_alert_dialog(cx, move |alert, _, _| {
             let this = this.clone();
@@ -382,7 +362,7 @@ impl SettingsView {
                 .ok_text(tr("清空", "Clear"))
                 .cancel_text(tr("取消", "Cancel"))
                 .on_ok(move |_, _, cx| {
-                    let result = clear();
+                    let result = crate::providers::clipboard::clear_history();
                     let _ = this.update(cx, |this, cx| {
                         if let Err(err) = result {
                             eprintln!("helmp: 清空剪贴板历史失败：{err:#}");

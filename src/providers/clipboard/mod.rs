@@ -423,8 +423,6 @@ fn entry(badge: &str, score: u32) -> Item {
 
 /// 清空全部剪贴板历史（含图片文件），返回删除的条数。设置窗口「清空全部历史…」调用。
 /// provider 已启动时同时清掉内存索引；未启动时直接清数据库。
-// 设置窗口由另一个子任务接入（需要 providers/mod.rs 把 clipboard 改成 pub），接入前没有调用方。
-#[allow(dead_code)]
 pub fn clear_history() -> Result<usize> {
     match SHARED.get() {
         Some(inner) => inner.clear(),
@@ -433,7 +431,6 @@ pub fn clear_history() -> Result<usize> {
 }
 
 /// 剪贴板历史的条数与磁盘占用（字节），给设置窗口「共 3,482 条 · 占用 46 MB」。
-#[allow(dead_code)]
 pub fn history_stats() -> Result<(usize, u64)> {
     let dir = crate::paths::data_dir()?;
     match SHARED.get() {

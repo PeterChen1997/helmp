@@ -203,20 +203,9 @@ fn parse_spotlight_date(text: &str) -> Option<SystemTime> {
     let zone = zone.trim_start_matches(['+', '-']);
     let offset = sign
         * (zone.get(..2)?.parse::<i64>().ok()? * 3600 + zone.get(2..4)?.parse::<i64>().ok()? * 60);
-    let seconds = days_from_civil(y, m, d) * 86_400 + hh * 3600 + mm * 60 + ss - offset;
+    let seconds = super::days_from_civil(y, m, d) * 86_400 + hh * 3600 + mm * 60 + ss - offset;
     let seconds = u64::try_from(seconds).ok()?;
     Some(UNIX_EPOCH + Duration::from_secs(seconds))
-}
-
-/// 公历日期 → 1970-01-01 起的天数（Howard Hinnant 的算法）。
-fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
-    let y = if m <= 2 { y - 1 } else { y };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (m + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + d - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 /// 目录遍历：测试用（Spotlight 不一定给临时目录建索引）。名称子串匹配，「最近」= 修改时间。
@@ -989,7 +978,6 @@ mod tests {
             parse_spotlight_date("2026-11-09 22:26:20 +0800"),
             parse_spotlight_date("2026-11-09 14:26:20 +0000")
         );
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
     }
 
     #[test]

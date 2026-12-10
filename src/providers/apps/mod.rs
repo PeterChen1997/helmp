@@ -676,7 +676,7 @@ mod tests {
 
     /// 本机真实数据的性能测量：`cargo test --release apps::tests::bench_real -- --ignored --nocapture`
     #[test]
-    #[ignore]
+    #[ignore = "本机真实数据的性能测量，不是回归测试"]
     fn bench_real_index() {
         let home = Some(crate::paths::home_dir().unwrap());
         let roots = roots(home.as_deref());

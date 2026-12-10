@@ -62,3 +62,25 @@ pub fn all() -> Vec<Arc<dyn Provider>> {
         Arc::new(color::Color),
     ]
 }
+
+/// 公历日期 → 1970-01-01 起的天数（Howard Hinnant 的算法）。Spotlight 的日期和片段的 `{date}` 都用它。
+pub(crate) fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (month + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn civil_dates_count_days_from_the_unix_epoch() {
+        // 文件的「上次使用」排序和片段里的日期都从这个天数算起，差一天就是错的日期。
+        assert_eq!(super::days_from_civil(1970, 1, 1), 0);
+        assert_eq!(super::days_from_civil(2026, 11, 10), 20_767);
+        assert_eq!(super::days_from_civil(2024, 2, 29) + 1, super::days_from_civil(2024, 3, 1));
+    }
+}

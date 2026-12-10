@@ -60,7 +60,8 @@ pub(crate) fn object_for(dict: &AnyObject, key: &str) -> Option<Retained<AnyObje
     unsafe { msg_send![dict, objectForKey: &*key] }
 }
 
-fn number(dict: &AnyObject, key: &str) -> Option<f64> {
+/// 字典里 `key` 对应的数值（窗口的 pid、层级、边界）。引导页找「系统设置」窗口也用它。
+pub(crate) fn number(dict: &AnyObject, key: &str) -> Option<f64> {
     double(&*object_for(dict, key)?)
 }
 

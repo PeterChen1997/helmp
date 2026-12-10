@@ -549,7 +549,7 @@ fn parse_now(value: &str) -> Option<Now> {
     let (hour, minute) = (t.next()?.ok()?, t.next()?.ok()?);
     let second = t.next().and_then(Result::ok).unwrap_or(0);
     if utc {
-        let days = days_from_civil(year, month, day);
+        let days = crate::providers::days_from_civil(year, month, day);
         return Some(local(days * 86_400 + hour * 3600 + minute * 60 + second));
     }
     Some(Now {
@@ -560,17 +560,6 @@ fn parse_now(value: &str) -> Option<Now> {
         minute: u32::try_from(minute).ok()?,
         second: u32::try_from(second).ok()?,
     })
-}
-
-/// 公历日期 → 1970-01-01 起的天数（Howard Hinnant 的算法）。
-fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let y = if month <= 2 { year - 1 } else { year };
-    let era = y.div_euclid(400);
-    let yoe = y - era * 400;
-    let mp = (month + 9) % 12;
-    let doy = (153 * mp + 2) / 5 + day - 1;
-    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-    era * 146_097 + doe - 719_468
 }
 
 fn local(seconds: i64) -> Now {
@@ -642,8 +631,6 @@ mod tests {
             parse_now("2026-11-10T08:30:00"),
             Some(Now { year: 2026, month: 11, day: 10, hour: 8, minute: 30, second: 0 })
         );
-        assert_eq!(days_from_civil(1970, 1, 1), 0);
-        assert_eq!(days_from_civil(2026, 11, 10), 20_767);
         assert!(parse_now("2026-11-10T12:00:00Z").is_some());
         assert!(parse_now("1731200000").is_some());
         assert_eq!(parse_now("nope"), None);
