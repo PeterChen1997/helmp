@@ -3,8 +3,10 @@
 //! - 设置 › 通用 › 「匿名使用统计与崩溃报告」关掉后两者都不发：每次发送前现读配置，改了立即生效。
 //! - 只发枚举、版本号、布尔：功能名是内置 provider 的 id（插件统一记作 `plugins`），
 //!   不发查询词、文件名、剪贴板或译文内容；错误里的家目录换成 `~`。
-//! - 开发构建默认不发；`HELMP_TELEMETRY=1` 强制打开（environment = development），`=0` 强制关闭。
-//!   图形自检（`HELMP_SELF_TEST`）与演练模式（`HELMP_DRY_RUN`，e2e 用）不发；单测（`cfg(test)`）一律不发。
+//! - 开发构建默认不发；`HELMP_TELEMETRY=1` 强制打开，`=0` 强制关闭。
+//!   图形自检（`HELMP_SELF_TEST*`）与演练模式（`HELMP_DRY_RUN`，e2e 用）一律不发，`=1` 也不行；
+//!   换了数据目录（`HELMP_DATA_DIR`）的运行默认不发，`=1` 强制打开时记作 development，不混进正式数据；
+//!   单测（`cfg(test)`）一律不发。
 //! - Sentry DSN 构建期从环境变量 `SENTRY_DSN_HELMP` 注入，没有就不初始化 Sentry（Umami 照常）。
 
 use std::sync::Arc;
@@ -59,17 +61,42 @@ fn environment() -> Option<&'static str> {
     if cfg!(test) {
         return None;
     }
-    let dev = cfg!(debug_assertions);
-    let env = |name| std::env::var(name).ok();
-    match env("HELMP_TELEMETRY").as_deref() {
-        Some("0") => return None,
-        Some("1") => return Some(if dev { "development" } else { "production" }),
-        _ => {}
-    }
-    if dev || env("HELMP_SELF_TEST").is_some() || crate::effects::dry_run() {
+    let self_test = std::env::vars_os().any(|(name, _)| {
+        let name = name.to_string_lossy();
+        name.starts_with("HELMP_SELF_TEST") || name == "HELMP_MENU_SELF_TEST"
+    });
+    environment_for(Run {
+        forced: std::env::var("HELMP_TELEMETRY").ok().as_deref(),
+        dev: cfg!(debug_assertions),
+        rehearsal: self_test || crate::effects::dry_run(),
+        custom_data_dir: std::env::var_os("HELMP_DATA_DIR").is_some(),
+    })
+}
+
+/// [`environment`] 的输入：这次运行是怎么起来的。
+struct Run<'a> {
+    /// `HELMP_TELEMETRY` 的值。
+    forced: Option<&'a str>,
+    /// 开发构建。
+    dev: bool,
+    /// 图形自检或演练模式：测试在跑，不是用户在用。
+    rehearsal: bool,
+    /// 用 `HELMP_DATA_DIR` 换了数据目录：开发或测试时的隔离运行。
+    custom_data_dir: bool,
+}
+
+fn environment_for(run: Run) -> Option<&'static str> {
+    // 自检和演练是测试在跑：开发机上导出过 `HELMP_TELEMETRY=1` 也不能让 release 包的测试往正式环境发
+    // （HELMP-1 / HELMP-2 就是这么来的）。
+    if run.forced == Some("0") || run.rehearsal {
         return None;
     }
-    Some("production")
+    let isolated = run.dev || run.custom_data_dir;
+    match (run.forced, isolated) {
+        (Some("1"), true) => Some("development"),
+        (_, true) => None,
+        (_, false) => Some("production"),
+    }
 }
 
 /// 现在能不能发：构建 / 环境允许，且用户没在设置里关掉。
@@ -86,6 +113,7 @@ pub fn init() -> Option<sentry::ClientInitGuard> {
     options.environment = Some(environment.into());
     options.send_default_pii = false;
     options.before_send = Some(Arc::new(|event| {
+        // 这里在上报路径上（包括 panic 钩子里）：`config::get` 不会 panic，见它的注释。
         crate::config::get()
             .general
             .telemetry
@@ -210,7 +238,8 @@ pub fn panel_resize_failed(detail: &str) {
 }
 
 /// 面板唤起后没拿到键盘（CARM-340，见 `panel::verify_focus`）：Umami 记 `panel_focus_fallback`。
-/// 只带核对结果、范围 id 和焦点状态（key / 激活 / 前台 App 的 bundle id），不带搜索词与剪贴板内容。
+/// 只带核对结果、范围所属的内置 provider（见 [`scope_label`]）和焦点状态（key / 激活 / 前台 App 的 bundle id），
+/// 不带搜索词与剪贴板内容。
 /// 一次运行最多报 20 次，免得某台机器上每次唤起都被拒时刷屏。
 /// 已自愈（`Recovered`）是系统偶尔不让 Helmp 到前台的预期状态，只记 breadcrumb，不再以 warning 建 Sentry issue；
 /// 退回后仍拿不到键盘（`Lost`）用户就打不了字，仍报 error（CARM-1004）；
@@ -218,7 +247,7 @@ pub fn panel_resize_failed(detail: &str) {
 pub fn panel_focus_failed(check: crate::panel::FocusCheck, scope: Option<&str>, state: &str) {
     static REPORTED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
     let recovered = check == crate::panel::FocusCheck::Recovered;
-    let scope = scope.unwrap_or("root");
+    let scope = scope_label(scope);
     eprintln!("helmp: 面板唤起后没拿到键盘（recovered={recovered} scope={scope} {state}）");
     if REPORTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) >= 20 {
         return;
@@ -438,6 +467,15 @@ fn duration_bucket(seconds: u64) -> &'static str {
         60..300 => "1-5m",
         300..1800 => "5-30m",
         _ => "30m+",
+    }
+}
+
+/// 范围 id 在上报里的写法：根搜索记 `root`，其余只留所属的内置 provider。
+/// 命令范围的 id 是 `plugins:<插件 id>/<命令>`，原样发出去就把插件名带出了本机。
+fn scope_label(scope: Option<&str>) -> &'static str {
+    match scope {
+        None => "root",
+        Some(id) => known_provider(id.split(':').next().unwrap_or(id)),
     }
 }
 
@@ -683,6 +721,43 @@ mod tests {
         assert_eq!(known_provider("/Users/alice/secret.txt"), "other");
         assert_eq!(known_provider("我的密码是 123"), "other");
         assert_eq!(known_provider(""), "other");
+    }
+
+    #[test]
+    fn scope_ids_are_reduced_to_their_builtin_provider() {
+        // 隐私说明写的是「不发插件名」：命令范围的 id 带插件 id 和命令名，只能留下 `plugins`。
+        assert_eq!(scope_label(None), "root");
+        assert_eq!(scope_label(Some("clipboard")), "clipboard");
+        assert_eq!(scope_label(Some("screenshot:history")), "screenshot");
+        assert_eq!(scope_label(Some("plugins:com.example.diary/write")), "plugins");
+        assert_eq!(scope_label(Some("com.example.diary")), "other");
+        // 每个内置范围都要认得出来，否则诊断时分不清是哪个范围丢了键盘。
+        for provider in crate::providers::all() {
+            if let Some(scope) = provider.scope() {
+                assert_ne!(scope_label(Some(&scope.id)), "other", "{}", scope.id);
+            }
+        }
+    }
+
+    #[test]
+    fn test_runs_never_report_and_isolated_runs_never_report_as_production() {
+        // 正式环境的数据只能来自用户真的在用的正式包。
+        let run = |forced, dev, rehearsal, custom_data_dir| {
+            environment_for(Run { forced, dev, rehearsal, custom_data_dir })
+        };
+        assert_eq!(run(None, false, false, false), Some("production"));
+        assert_eq!(run(Some("1"), false, false, false), Some("production"));
+        // 用户或开发者明确关掉。
+        assert_eq!(run(Some("0"), false, false, false), None);
+        // 自检 / 演练（e2e 跑的是 release 二进制）：强制打开也不发。
+        assert_eq!(run(None, false, true, false), None);
+        assert_eq!(run(Some("1"), false, true, false), None);
+        assert_eq!(run(Some("1"), true, true, true), None);
+        // 开发构建、换了数据目录的隔离运行：默认不发，强制打开时也只记作 development。
+        assert_eq!(run(None, true, false, false), None);
+        assert_eq!(run(None, false, false, true), None);
+        assert_eq!(run(Some("1"), true, false, false), Some("development"));
+        assert_eq!(run(Some("1"), false, false, true), Some("development"));
     }
 
     #[test]

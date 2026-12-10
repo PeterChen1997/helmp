@@ -607,9 +607,10 @@ fn load() -> Result<Config> {
     }
 }
 
-/// 当前配置快照。
+/// 当前配置快照。不会 panic：遥测的 `before_send` 在 panic 钩子里也会调它，这里再 panic 就是二次 panic。
+/// 写锁只包住一次 `Arc` 赋值，中毒时里面的值仍然完整，照常取用。
 pub fn get() -> Arc<Config> {
-    Arc::clone(&store().current.read().expect("config lock poisoned"))
+    Arc::clone(&store().current.read().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
 /// 修改配置并落盘；成功后通知订阅者。写盘失败时内存里的配置不变。

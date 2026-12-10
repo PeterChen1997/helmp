@@ -376,7 +376,7 @@ impl ModelsPane {
                 list.as_ref().map_or(0, Vec::len),
             );
             if let Err(err) = &list {
-                crate::telemetry::report("models.list", err);
+                crate::telemetry::report("models.list", &super::client::failure_for_report(err));
             }
             let _ = this.update(cx, |this, cx| {
                 if kind == ModelKind::Ollama {

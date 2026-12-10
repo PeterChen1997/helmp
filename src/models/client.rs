@@ -74,6 +74,15 @@ impl std::fmt::Display for ModelError {
 
 impl std::error::Error for ModelError {}
 
+/// 报给 Sentry 用的错误：只留失败类别。原错误的文字是给用户看的，带着 Base URL 和域名
+/// （自建网关、内网地址），不能离开本机。
+pub fn failure_for_report(err: &anyhow::Error) -> anyhow::Error {
+    match failure_kind(err) {
+        Some(kind) => anyhow::anyhow!("model request failed: {kind:?}"),
+        None => anyhow::anyhow!("model request failed: unclassified"),
+    }
+}
+
 /// 错误链里的模型失败类别；不是模型调用造成的错误返回 None。
 pub fn failure_kind(err: &anyhow::Error) -> Option<FailureKind> {
     err.chain()
@@ -927,6 +936,22 @@ pub(crate) mod tests {
         let err = list(&m, Some(KEY)).unwrap_err();
         assert_eq!(failure_kind(&err), Some(FailureKind::Setup));
         assert!(!format!("{err:?}").contains(KEY));
+    }
+
+    #[test]
+    fn reported_failures_carry_only_the_kind() {
+        // 连不上时给用户看的话里有 Base URL（自建网关、内网地址）；报给 Sentry 的只能是失败类别。
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let dead = format!("http://{}", listener.local_addr().unwrap());
+        drop(listener);
+        let m = model(ModelKind::OpenAiCompatible, &dead, "");
+        let err = list(&m, Some("sk-test")).unwrap_err();
+        assert!(err.to_string().contains(&dead), "{err}");
+        let reported = format!("{:?}", failure_for_report(&err));
+        assert_eq!(reported, "model request failed: Unreachable");
+        // 不是模型调用造成的错误也不能把原文带出去。
+        let other = anyhow::anyhow!("读取 /Users/alice/.config 失败");
+        assert_eq!(failure_for_report(&other).to_string(), "model request failed: unclassified");
     }
 
     #[test]
