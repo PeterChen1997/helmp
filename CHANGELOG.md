@@ -6,6 +6,34 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- "Quit Helmp" in the launcher now quits the same way as the menu bar does: sticky notes you just edited are saved, a running recording is finished and helper processes are stopped. Before, an edit made in the last half second could be lost.
+- "Clear All History" for the clipboard now rewrites the database file, so text you copied no longer stays in the file's unused space.
+- When a coding agent installs a plugin over one you already have and the new copy can't be put in place, the installed version stays.
+- A plugin update check that crashes no longer leaves "checking" stuck until you restart Helmp.
+
+### Security
+
+- `helmp://` links can no longer end a pre-filled query with ` !` to skip a command's confirmation page, and links with extra path segments are rejected.
+- Updates are only fetched over HTTPS. Plain HTTP is accepted for addresses on this Mac only.
+- Usage stats and error reports no longer contain plugin command IDs or a model endpoint's address, and test or dry-run launches never report.
+
+### 简体中文
+
+#### 修复
+
+- 启动器里的「退出 Helmp」和菜单栏的退出走同一条路：刚改过的便签会保存，正在录的屏会收尾，子进程会停掉。之前最后半秒内的改动可能丢失。
+- 剪贴板的「清空全部历史」会把数据库文件重写一遍，复制过的文字不再留在文件的空闲空间里。
+- coding agent 覆盖安装一个已有的插件时，新的一份换不上去，原来装着的那份会留在原位。
+- 插件更新检查中途崩溃后，不会再一直停在「正在检查」直到重启。
+
+#### 安全
+
+- `helmp://` 链接不能再在预填的查询末尾带「 !」来跳过命令的确认页；带多余路径段的链接会被拒绝。
+- 更新只走 HTTPS，明文 HTTP 只允许本机地址。
+- 使用统计和错误报告不再带插件命令 id 和模型接口地址；自检、演练模式下一律不上报。
+
 ## [0.4.31] - 2026-12-09
 
 ### Fixed
@@ -722,8 +750,32 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.6...HEAD
-[0.4.6]: https://github.com/PeterChen1997/helmp/compare/v0.4.5...v0.4.6
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.31...HEAD
+[0.4.31]: https://github.com/PeterChen1997/helmp/compare/v0.4.30...v0.4.31
+[0.4.30]: https://github.com/PeterChen1997/helmp/compare/v0.4.29...v0.4.30
+[0.4.29]: https://github.com/PeterChen1997/helmp/compare/v0.4.28...v0.4.29
+[0.4.28]: https://github.com/PeterChen1997/helmp/compare/v0.4.27...v0.4.28
+[0.4.27]: https://github.com/PeterChen1997/helmp/compare/v0.4.26...v0.4.27
+[0.4.26]: https://github.com/PeterChen1997/helmp/compare/v0.4.25...v0.4.26
+[0.4.25]: https://github.com/PeterChen1997/helmp/compare/v0.4.24...v0.4.25
+[0.4.24]: https://github.com/PeterChen1997/helmp/compare/v0.4.23...v0.4.24
+[0.4.23]: https://github.com/PeterChen1997/helmp/compare/v0.4.22...v0.4.23
+[0.4.22]: https://github.com/PeterChen1997/helmp/compare/v0.4.21...v0.4.22
+[0.4.21]: https://github.com/PeterChen1997/helmp/compare/v0.4.20...v0.4.21
+[0.4.20]: https://github.com/PeterChen1997/helmp/compare/v0.4.19...v0.4.20
+[0.4.19]: https://github.com/PeterChen1997/helmp/compare/v0.4.18...v0.4.19
+[0.4.18]: https://github.com/PeterChen1997/helmp/compare/v0.4.17...v0.4.18
+[0.4.17]: https://github.com/PeterChen1997/helmp/compare/v0.4.16...v0.4.17
+[0.4.16]: https://github.com/PeterChen1997/helmp/compare/v0.4.15...v0.4.16
+[0.4.15]: https://github.com/PeterChen1997/helmp/compare/v0.4.14...v0.4.15
+[0.4.14]: https://github.com/PeterChen1997/helmp/compare/v0.4.13...v0.4.14
+[0.4.13]: https://github.com/PeterChen1997/helmp/compare/v0.4.12...v0.4.13
+[0.4.12]: https://github.com/PeterChen1997/helmp/compare/v0.4.11...v0.4.12
+[0.4.11]: https://github.com/PeterChen1997/helmp/compare/v0.4.10...v0.4.11
+[0.4.10]: https://github.com/PeterChen1997/helmp/compare/v0.4.9...v0.4.10
+[0.4.9]: https://github.com/PeterChen1997/helmp/compare/v0.4.8...v0.4.9
+[0.4.8]: https://github.com/PeterChen1997/helmp/compare/v0.4.7...v0.4.8
+[0.4.7]: https://github.com/PeterChen1997/helmp/compare/v0.4.5...v0.4.7
 [0.4.5]: https://github.com/PeterChen1997/helmp/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/PeterChen1997/helmp/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/PeterChen1997/helmp/compare/v0.4.2...v0.4.3

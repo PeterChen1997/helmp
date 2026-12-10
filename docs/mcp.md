@@ -67,6 +67,7 @@ The approval request travels over a Unix socket in Helmp's data folder (`agent.s
 - Clipboard history, agent session transcripts and your Recent items are never returned to agents by default: they are left out of `helmp_search` (the result count says how many were hidden) and `helmp_run` refuses them. To allow it, set `"mcp_server": {"expose_private": true}` in `~/Library/Application Support/Helmp/config.json`.
 - `{{clipboard}}` in plugins is `[clipboard]` in the MCP server and dry runs; the server never reads your clipboard.
 - Plugin dry runs use a throwaway data folder: your Keychain is not read, and secrets the agent passes for a test are not stored.
+- A plugin's own script still runs for real in a dry run (it is the thing being tested), as you and without a sandbox. Only what the plugin then asks Helmp to do — open, copy, paste, requests to real hosts — is reported instead of done.
 - Network lookups that only run in the live app (currency rates, public IP) are unavailable to the MCP server.
 
 ## Example conversation

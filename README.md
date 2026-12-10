@@ -280,7 +280,6 @@ This runs the unit tests and the end-to-end suite (`tests/e2e_*.rs`). The end-to
 Ideas we want to get to. None of these exist yet, and the order may change.
 
 - A Homebrew cask. Signed, notarized builds are on GitHub Releases, and Helmp updates itself.
-- Expose Helmp's capabilities (app search, clipboard, screenshot, OCR) to coding agents as an MCP server.
 - More agents beyond Claude Code and Codex.
 - Script commands: Alfred Script Filter JSON output, custom icons, and live `inline` mode with `refreshTime` (both fields are parsed today but not used).
 - Long-running plugins with their own views, and an isolated plugin runtime.

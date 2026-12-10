@@ -31,7 +31,7 @@ cargo test --release
 cargo clippy --release --all-targets -- -D warnings
 ```
 
-Run both checks locally on macOS before committing. The GitHub Actions CI workflow is disabled. Tests that depend on your own machine (real agent sessions, real terminals) are marked `#[ignore]`; run them with `-- --ignored` when you touch that code.
+Run both checks locally on macOS before committing. The GitHub Actions CI workflow is disabled. Tests marked `#[ignore]` are not part of that run. Most of them open the real interface off-screen (the launcher, settings, the screenshot overlay; the menu bar icon appears briefly), and a few depend on your own machine (real agent sessions, a running terminal, Spotlight's index, screen recording permission). Each one says why and how to run it in its `#[ignore = "…"]` reason; run the ones for the code you touch with `-- --ignored`.
 
 ### End-to-end tests
 
@@ -87,9 +87,9 @@ bash script/release.sh --dry-run   # print each command instead of building, sig
 bash script/release.sh             # the real thing
 ```
 
-It needs a "Developer ID Application" certificate in your keychain (or `HELMP_SIGN_IDENTITY`) and an App Store Connect API key for `notarytool`; `HELMP_NOTARY_KEY_ID`, `HELMP_NOTARY_ISSUER` and `HELMP_NOTARY_KEY_PATH` override the defaults at the top of the script. `--dry-run` still checks that the certificate and the key file exist. The script stops with `RELEASE_FAILED` if a tool or credential is missing or notarization isn't accepted, and prints the notary log in that case.
+It needs a "Developer ID Application" certificate in your keychain (or `HELMP_SIGN_IDENTITY`), an App Store Connect API key for `notarytool`, and `sentry-cli` with `SENTRY_DSN_HELMP` set (in the environment or `~/.config/sentry-dsns.env`): the build embeds the DSN and the script uploads `helmp.dSYM` after checking that it matches the binary; `HELMP_NOTARY_KEY_ID`, `HELMP_NOTARY_ISSUER` and `HELMP_NOTARY_KEY_PATH` override the defaults at the top of the script. `--dry-run` still checks that the certificate and the key file exist. The script stops with `RELEASE_FAILED` if a tool or credential is missing or notarization isn't accepted, and prints the notary log in that case.
 
-`script/publish-release.sh` then publishes the update: it writes `latest.json` (release notes come from the version's section in `CHANGELOG.md`), uploads the installers and the manifest to Qiniu (`helmp/releases/`) and refreshes the CDN, and attaches them to the GitHub release `v<version>`, creating it if needed. Without a flag it only writes the manifest; `--dry-run` also lists the uploads; `--publish` does them. See [docs/updates.md](docs/updates.md#publishing-a-release).
+`script/publish-release.sh` then publishes the update: it writes `latest.json` (release notes come from the version's section in `CHANGELOG.md`), uploads the installers and the manifest to Qiniu (`helmp/releases/`) and refreshes the CDN, and attaches them to the GitHub release `v<version>`, creating it if needed. Without a flag it only writes the manifest; `--dry-run` also lists the uploads; `--publish` does them. After publishing, `script/update-landing.sh <version>` updates the download links on the landing page (`site/`), deploys it and reads it back. See [docs/updates.md](docs/updates.md#publishing-a-release).
 
 ### Commit messages
 
@@ -132,7 +132,7 @@ cargo test --release
 cargo clippy --release --all-targets -- -D warnings
 ```
 
-提交前在 macOS 本机执行上面两条检查。GitHub Actions CI 已停用。依赖本机环境的测试（真实的 agent 会话、真实的终端进程）标了 `#[ignore]`，改到相关代码时用 `-- --ignored` 跑一下。
+提交前在 macOS 本机执行上面两条检查。GitHub Actions CI 已停用。标了 `#[ignore]` 的测试不在这一轮里：大部分会在屏幕外打开真实界面（面板、设置、截图界面，菜单栏会短暂出现图标），少数依赖本机环境（真实的 agent 会话、正在运行的终端、Spotlight 索引、录屏权限）。每个测试的 `#[ignore = "…"]` 里写了原因和运行方式，改到相关代码时用 `-- --ignored` 跑对应的那几个。
 
 ### 端到端测试
 
@@ -188,9 +188,9 @@ bash script/release.sh --dry-run   # 只打印每一步要执行的命令，不�
 bash script/release.sh             # 正式打包
 ```
 
-需要钥匙串里有「Developer ID Application」证书（或用 `HELMP_SIGN_IDENTITY` 指定），以及给 `notarytool` 用的 App Store Connect API 密钥；`HELMP_NOTARY_KEY_ID`、`HELMP_NOTARY_ISSUER`、`HELMP_NOTARY_KEY_PATH` 可以覆盖脚本开头的默认值。`--dry-run` 也会先检查证书和密钥文件是否存在。缺工具、缺证书或密钥、公证没通过时，脚本会以 `RELEASE_FAILED` 退出，公证失败还会打印公证日志。
+需要钥匙串里有「Developer ID Application」证书（或用 `HELMP_SIGN_IDENTITY` 指定）、给 `notarytool` 用的 App Store Connect API 密钥，以及 `sentry-cli` 和 `SENTRY_DSN_HELMP`（环境变量或 `~/.config/sentry-dsns.env`）：构建时写入 DSN，打包后核对 `helmp.dSYM` 与二进制是同一次构建再上传；`HELMP_NOTARY_KEY_ID`、`HELMP_NOTARY_ISSUER`、`HELMP_NOTARY_KEY_PATH` 可以覆盖脚本开头的默认值。`--dry-run` 也会先检查证书和密钥文件是否存在。缺工具、缺证书或密钥、公证没通过时，脚本会以 `RELEASE_FAILED` 退出，公证失败还会打印公证日志。
 
-之后用 `script/publish-release.sh` 发布更新：写出 `latest.json`（更新说明取自 `CHANGELOG.md` 里这个版本的一节），把安装包和清单上传到七牛（`helmp/releases/`）并刷新 CDN，再附到 GitHub 发布 `v<版本>` 上（没有就先创建）。不带参数只生成清单；`--dry-run` 还会列出要上传的内容；`--publish` 才真正上传。见 [docs/updates.zh-CN.md](docs/updates.zh-CN.md#发布新版本)。
+之后用 `script/publish-release.sh` 发布更新：写出 `latest.json`（更新说明取自 `CHANGELOG.md` 里这个版本的一节），把安装包和清单上传到七牛（`helmp/releases/`）并刷新 CDN，再附到 GitHub 发布 `v<版本>` 上（没有就先创建）。不带参数只生成清单；`--dry-run` 还会列出要上传的内容；`--publish` 才真正上传。发布后用 `script/update-landing.sh <版本>` 更新落地页（`site/`）的下载链接，部署并回读。见 [docs/updates.zh-CN.md](docs/updates.zh-CN.md#发布新版本)。
 
 ### 提交信息
 

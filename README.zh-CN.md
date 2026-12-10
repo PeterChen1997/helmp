@@ -280,7 +280,6 @@ cargo test --release
 下面是想做但还没做的事，顺序可能调整。
 
 - Homebrew cask。签名、公证的安装包已经在 GitHub Releases 上，Helmp 也能自己更新。
-- 以 MCP server 的形式把应用搜索、剪贴板、截图、OCR 开放给 coding agent。
 - 支持 Claude Code、Codex 之外的更多 agent。
 - 脚本命令：Alfred Script Filter JSON 输出、自定义图标、带 `refreshTime` 的实时 `inline` 模式（这两个字段现在能解析，但还没用上）。
 - 常驻插件（有自己的视图）和隔离的插件运行环境。

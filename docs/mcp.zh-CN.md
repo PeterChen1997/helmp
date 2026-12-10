@@ -67,6 +67,7 @@ helmp mcp status            # 各 agent 是否已连接
 - 剪贴板历史、Agent 会话记录和首页的「最近使用」默认不给 agent：`helmp_search` 不返回它们（结果里会说明隐藏了几条），`helmp_run` 拒绝执行。要放开，在 `~/Library/Application Support/Helmp/config.json` 里设 `"mcp_server": {"expose_private": true}`。
 - 插件里的 `{{clipboard}}` 在 MCP 服务和演练中是 `[clipboard]`，服务从不读取你的剪贴板。
 - 插件演练用一次性的数据目录：不读你的钥匙串，agent 为测试传入的密钥不会被保存。
+- 演练时插件自带的脚本是真的执行的（要测的就是它），以你的身份运行，没有沙箱。只有插件随后让 Helmp 做的事（打开、复制、粘贴、发往真实主机的请求）改为回报而不执行。
 - 只在 App 里才联网查询的内容（汇率、公网 IP）MCP 服务查不到。
 
 ## 对话示例

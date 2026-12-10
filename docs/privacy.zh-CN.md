@@ -82,8 +82,8 @@
 - **货币换算**在启动时如果本地汇率超过一天，会下载欧洲央行每日参考汇率（`GET https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml`，8 秒超时），之后每小时检查一次、一天最多下载一次。请求里不带任何关于你或你输入内容的信息。
 - **开发工具 › 公网 IP** 只在你对这一行按回车时，向 `https://api.ipify.org`（或设置 `devtools.public_ip_url` 里的地址）查询你的公网 IP。
 - **检查更新**会下载版本清单 `https://blog.peterchen97.cn/helmp/releases/latest.json`，取不到时改为 `https://github.com/PeterChen1997/helmp/releases/latest/download/latest.json`（15 秒超时）。打开「设置 › 通用 › 自动检查更新」时，启动 20 秒后检查一次，之后每天一次；关掉后只在你点「检查更新」时检查。请求是普通的 `GET`，User-Agent 为 `Helmp/<版本> (macOS updater)`，不带任何标识符，也不带你的使用情况。安装包只在你点「下载并安装」后才下载，地址来自清单（同样是这两个主机）。安装时新版本解压到 App 旁边的隐藏目录 `.helmp-update-…`，助手脚本放在临时目录（`$TMPDIR/helmp-update-<pid>/`），解压目录和脚本用完即删，助手的 `update.log` 留在那里，直到 macOS 清理临时文件；下载的 dmg 存在「下载」文件夹。详见 [updates.zh-CN.md](updates.zh-CN.md)。
-- 匿名使用统计（「设置 › 通用 › 隐私」，默认打开）：启动时、执行结果时，向自建的 Umami（`a.hweb.peterchen97.cn`）发一个事件，只带功能类别（`clipboard`、`translate` 这类内置名字，插件一律记作 `plugins`）、Helmp 版本、界面语言和存在 `telemetry.json` 里的随机安装 ID。不发送搜索内容、文件名、剪贴板、译文或插件名。
-- 崩溃报告（同一个开关）：崩溃和操作失败（保存设置 / 最近使用、注册快捷键、安装更新）发往 Sentry（`sentry.io`），带堆栈、错误信息、Helmp 和 macOS 版本。路径里的家目录换成 `~`，去掉主机名和用户。
+- 匿名使用统计（「设置 › 通用 › 隐私」，默认打开）：以下时刻向自建的 Umami（`a.hweb.peterchen97.cn`）发事件：启动、更新之后（带上一个版本号）、执行结果，以及用到这些功能时——从剪贴板历史粘贴；新建、停靠、删除便签，改便签大小，在便签里用 Markdown；安装、更新、移除插件或插件源，插件的定时命令、问候语、主题；给截图加文字、区域录屏、缺少录屏权限；在设置里拉取模型列表；面板长高显示结果、或唤起后没拿到键盘。一个事件是固定的名字加几个固定的值：功能类别（`clipboard`、`translate` 这类内置名字，插件一律记作 `plugins`）、是 / 否，以及大小、数量或时长（大多只发档位，如结果数 `4-8`、录屏 `1-5m`）。每个事件还带 Helmp 版本、界面语言和存在 `telemetry.json` 里的随机安装 ID。不发送搜索内容、文件名、剪贴板、便签正文、译文、模型名、地址或插件名。
+- 崩溃报告（同一个开关）：崩溃和操作失败（例如保存设置、便签、最近使用，注册快捷键，安装更新，读取或粘贴剪贴板历史，截图与录屏，插件定时任务）发往 Sentry（`sentry.io`），带堆栈、错误信息、Helmp 和 macOS 版本。面板唤起后没拿到键盘时，报告里还有当时在前台的 App（bundle id）。路径里的家目录换成 `~`，去掉主机名和用户。
 - 除此之外没有任何网络请求。
 
 插件中心（「设置 › 插件 › 浏览插件中心」、`helmp plugins available` / `install`、`install-plugin` 链接）在你使用时从 `cdn.jsdelivr.net` 下载插件索引和插件文件。「自动更新插件」开着（「设置 › 插件」，默认开）、而且装了来自插件中心或插件源的插件时，Helmp 每天还会读取一次这些插件所在源的索引（自定义源和安装时一样带上令牌），有新版本时下载插件文件。不发送任何关于你或你其他插件的信息。关掉开关后 Helmp 不会在后台访问它们。见 [plugin-center.zh-CN.md](plugin-center.zh-CN.md)。

@@ -23,7 +23,8 @@ Helmp is a single Rust binary. The UI is drawn with [GPUI](https://www.gpui.rs) 
                             │
                             ▼  providers/ (one thread each for start())
    builtin · calculator · system · apps · screenshot · clipboard
-   scripts · agents · translate · websearch
+   scripts · plugins · mcp · agents · translate · websearch · …
+   (25 in total, see "Built-in providers" below)
 
    translate ──▶ models/ (Anthropic, OpenAI-compatible,
                  Ollama; Keychain; reading the selection)
@@ -40,7 +41,7 @@ Helmp is a single Rust binary. The UI is drawn with [GPUI](https://www.gpui.rs) 
 | `src/provider.rs` | The provider interface: `Provider`, `Item`, `Action`, `Outcome`, `Scope` and the view types. Described below. |
 | `src/providers/` | One folder or file per provider; `providers/mod.rs` is the registry. |
 | `src/engine.rs` | Starts providers, routes queries, resolves scope prefixes (`cb `), builds the home view and sorts / groups results. |
-| `src/launcher.rs` | The 880 × 540 panel: search bar, list / list + detail / form + detail views, status bar, ⌘K menu and all key handling. Runs actions and interprets their `Outcome`. |
+| `src/launcher.rs` | The panel (720 pt wide; one row when the root search is empty, growing to at most 520 pt): search bar, list / list + detail / form + detail views, status bar, ⌘K menu and all key handling. Runs actions and interprets their `Outcome`. |
 | `src/panel.rs` | Platform glue for the panel window: frosted-glass background and per-screen placement. |
 | `src/capture/` | Snipaste-style screenshot UI opened by `Outcome::Capture`: freezes every display (`freeze.rs`, ScreenCaptureKit on macOS 26 and later, with `screencapture -x` as a fallback), one full-screen overlay per display (`overlay.rs`) driven by a pure selection state machine (`selector.rs`) and pure geometry (`geometry.rs`), pinned images (`pin.rs`), the OCR result window (`result.rs`) and "Copied" notices (`toast.rs`). `HELMP_CAPTURE_FIXTURE` replaces the screen with an image for tests. |
 | `src/hotkey.rs` | Global hotkeys via `global-hotkey` (Carbon, no permission needed). Parses `alt-space` style strings, re-registers incrementally when settings change, and records why a binding failed so Settings can show it. Default bindings live in `EXTENSION_SHORTCUTS`. |
@@ -59,7 +60,10 @@ Helmp is a single Rust binary. The UI is drawn with [GPUI](https://www.gpui.rs) 
 | `src/paths.rs` | Data folder: `~/Library/Application Support/Helmp/`, overridable with `HELMP_DATA_DIR`. |
 | `src/style.rs` | Light and dark palettes shared by the panel, settings and onboarding. |
 | `src/dock.rs` | Temporarily shows a Dock icon while a regular window (settings, onboarding) is open. |
-| `src/cli.rs` | `helmp query`, `helmp run`, `helmp providers`. |
+| `src/cli.rs` | Headless subcommands: `helmp query`, `run`, `providers`, `plugins`, `mcp`, `mcp-client`, `update`. Anything else starts the GUI. |
+| `src/effects.rs` | The dry-run switch. With `HELMP_DRY_RUN=1` every action that would change the user's environment only reports what it would do (`effects::dry`); the end-to-end tests rely on it. |
+| `src/telemetry.rs` | The single entry point for anonymous usage events (Umami) and crash / error reports (Sentry). Reads the privacy switch before every send. See [privacy.md](privacy.md). |
+| `src/updates/` | In-app updates: reads `latest.json`, downloads and verifies the new build (size, sha256, code signature, Team ID, Gatekeeper) and swaps the app after Helmp quits. See [updates.md](updates.md). |
 | `src/mcp/` | `helmp mcp`: stdio MCP server for coding agents (plugin authoring tools, search / run), the `agent.sock` approval channel served by the GUI, and agent config writers. See [mcp.md](mcp.md). |
 | `src/trace.rs` | `HELMP_TRACE=1` logs UI events to stderr. |
 
@@ -68,7 +72,7 @@ Helmp is a single Rust binary. The UI is drawn with [GPUI](https://www.gpui.rs) 
 | id | Scope prefixes | Background work |
 |---|---|---|
 | `builtin` | — | none (Settings, Quit) |
-| `calculator` | — | none; parses the query as an expression (`calculator/parser.rs`) and returns at most one item, scored above every text match |
+| `calculator` | — | parses the query as an expression (`calculator/parser.rs`) and returns at most one item, scored above every text match; one thread refreshes ECB exchange rates hourly into `fx.json` |
 | `system` | — | none; Lock Screen, Sleep, Empty Trash, Restart… Irreversible ones return a `Detail::confirm` page first |
 | `apps` | — | scans `/Applications`, `/System/Applications`, `~/Applications`; FSEvents watcher, rebuild debounced by 1 s |
 | `screenshot` | — | none; its capture commands return `Outcome::Capture` (the UI is in `src/capture/`), OCR runs Apple Vision on demand |
@@ -77,12 +81,27 @@ Helmp is a single Rust binary. The UI is drawn with [GPUI](https://www.gpui.rs) 
 | `agents` | `ag `, `agent ` | polls Claude Code / Codex state every 1 s, reads only the last 64 KB of any log |
 | `translate` | `fy `, `tr `, `翻译 ` | reads the selected text in `will_enter`; keeps the last 20 translations in memory (`recall` and cache) |
 | `websearch` | — | none; one item per enabled engine for any non-empty query, scored below every local result |
+| `plugins` | — (each command opens its own scope) | loads manifests from the plugins folder; scheduled tasks, auto-update and themes live in `providers/plugins/`. See [plugins.md](plugins.md) |
+| `mcp` | `mcp ` | MCP client: starts configured servers on demand and lists their tools. See [mcp-client.md](mcp-client.md) |
+| `processes` | `kill `, `ps `, `进程 ` | none; `ps` output cached for 2 s, `port <n>` runs `lsof` |
+| `window` | — | none; moves and resizes the front window through Accessibility |
+| `snippets` | `sn `, `片段 ` | none; `snippets.json` |
+| `notes` | `s `, `note `, `便签 ` | sticky-note windows on the UI thread; `notes.json` |
+| `files` | `f `, `file `, `文件 ` | one `mdfind` per query, cancelled when the next one starts |
+| `settings-panes` | — | none; opens System Settings panes |
+| `toggles` | — | none; system switches (dark mode, keep awake…) |
+| `bookmarks` | `bm `, `书签 ` | re-reads browser bookmark files when they are older than 60 s |
+| `dictionary` | `define `, `dict `, `d `, `词典 `, `查 ` | none; the system dictionary, offline |
+| `time` | — | none; time zones and date arithmetic |
+| `devtools` | `dev `, `开发 `, `开发工具 ` | none; hashes, encodings, UUIDs, public IP on request |
+| `emoji` | `emoji `, `表情 `, `符号 ` | none; `emoji-recent.json` |
+| `color` | — | none; color conversion and the system color picker |
 
 ## Lifecycle of a query
 
 1. On launch, `Engine::start_in_background` calls every provider's `start()` on its own thread. A failing provider prints to stderr and does not take the others down.
 2. Each keystroke goes to `Engine::resolve_prefix`. If the text starts with a scope prefix, the launcher enters that scope and calls `query_scoped(rest, filter)` on that provider only. Otherwise `query(text)` is called on every enabled provider (Settings › Extensions can disable one).
-3. An empty query builds the home view from each provider's `suggestions()` plus "Recent" from `history.rs`.
+3. An empty root query shows only the search bar; the panel doesn't call the engine for it. `Engine::query("")` still builds a home list (each provider's `suggestions()` plus "Recent" from `history.rs`) for `helmp query ""` and the MCP server, and the menu bar reads `Engine::suggestions()` every 2 seconds for the sessions that are waiting.
 4. The engine sorts by score, then groups by `Item.badge`: a section's position is decided by its best item, and items inside a section are ordered by score, then title. At most 200 results are returned.
 5. While the panel is visible it re-queries every second, so agent status, new clipboard items and freshly rendered icons show up without typing.
 
@@ -104,7 +123,9 @@ pub trait Provider: Send + Sync {
     fn query(&self, query: &str) -> Vec<Item>;            // global search
     fn scope(&self) -> Option<Scope> { None }             // optional dedicated scope
     fn query_scoped(&self, query: &str, _filter: &str) -> Vec<Item> { self.query(query) }
-    fn suggestions(&self) -> Vec<Item> { Vec::new() }     // home view (empty query)
+    fn command_scope(&self, _id: &str) -> Option<Scope> { None }   // scope of one command (an item with `opens_scope`)
+    fn query_command(&self, _id: &str, _query: &str) -> Vec<Item> { Vec::new() }   // query inside that scope
+    fn suggestions(&self) -> Vec<Item> { Vec::new() }     // waiting sessions, quick commands
     fn will_enter(&self, _app_in_front: bool) {}          // just before the scope opens; fast
     fn recall(&self) -> Vec<String> { Vec::new() }        // ↑ history inside the scope, newest first
 }
@@ -133,6 +154,10 @@ Rules every provider follows:
 | `detail` | Turns the view into list + detail |
 | `form` | Turns the view into form + detail; <kbd>↵</kbd> passes the field values to the action |
 | `auto_run` | For form items: run the primary action automatically, debounced, whenever the input or a field changes, and show the result in place (Translate's type-to-translate). The action must be safe to repeat |
+| `double_click_copy` | Action run on a double click after the panel's own ⌘C (clipboard history) |
+| `opens_scope` | Marks the item as the entry of a command that takes input (plugin commands, MCP tools with arguments): <kbd>Tab</kbd> or <kbd>↵</kbd> enters that command's scope (`Provider::command_scope`) |
+| `pinned_to_top` | Stays first in the list but is skipped by the default selection (pinned clipboard entries) |
+| `completion` | Read / unread state of a finished or idle agent session |
 
 Use `..Item::blank()` to fill in the fields you don't need.
 
@@ -171,8 +196,11 @@ An error returned by an action is shown in the panel; it is never swallowed.
 | `Show(Detail)` | Shows a detail, e.g. a translation or OCR result. In a form view it appears on the right without closing the panel |
 | `EnterScope(id)` | Enters a provider's scope |
 | `EnterScopeWith(id, text)` | Enters a scope with initial text, e.g. OCR text into Translate |
-| `OpenSettings` | Opens the settings window (actions run off the UI thread and can't open windows themselves) |
+| `OpenSettingsPage(page)` | Opens the settings window on that page (actions run off the UI thread and can't open windows themselves) |
 | `Dismiss` | Closes the shown detail and returns to the list, like <kbd>esc</kbd> |
+| `Capture(request)` | Opens the screenshot or recording UI in `src/capture/` |
+| `Notes(request)` | Opens, creates or shows sticky notes (their windows live on the UI thread) |
+| `Quit` | Quits through `cx.quit()`, so the `on_app_quit` hook in `main.rs` flushes notes, finishes a recording, stops child processes and sends queued telemetry |
 
 ### `Scope`
 
@@ -234,5 +262,5 @@ For features that don't need Rust, a [script command](scripts.md) is usually eno
 - GPUI main thread: rendering, key handling, menu bar callbacks (which only push commands into a channel that a foreground task polls).
 - One thread per provider for `start()`, plus whatever watchers or pollers it spawns.
 - Actions run on GPUI's background executor.
-- Hotkey events arrive on the Carbon callback thread and are forwarded to the main thread through a channel polled every 50 ms.
+- Hotkey events arrive on the Carbon callback thread and wake the main thread through an async channel.
 - `helmp://` URLs arrive through GPUI's `on_open_urls` callback and are forwarded through a channel polled every 100 ms.
