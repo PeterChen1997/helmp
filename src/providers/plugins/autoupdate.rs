@@ -275,14 +275,29 @@ fn save(report: &Report) -> Result<()> {
 
 /// 检查一次并记下结果、发埋点（阻塞）。已经有一次在进行时返回 None。
 pub fn run(trigger: Trigger, only: Option<&[String]>) -> Option<Report> {
-    if IN_FLIGHT.swap(true, Ordering::SeqCst) {
-        return None;
+    let _in_flight = InFlight::claim()?;
+    Some(finish(trigger, check(only)))
+}
+
+/// 「正在检查」的占位。离开作用域时放开——检查中途 panic 也一样，否则这次运行里
+/// 之后的定时检查和「现在检查」都会被当成「已经在进行」而不再执行。
+struct InFlight;
+
+impl InFlight {
+    fn claim() -> Option<Self> {
+        if IN_FLIGHT.swap(true, Ordering::SeqCst) {
+            return None;
+        }
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+        Some(Self)
     }
-    GENERATION.fetch_add(1, Ordering::SeqCst);
-    let report = finish(trigger, check(only));
-    IN_FLIGHT.store(false, Ordering::SeqCst);
-    GENERATION.fetch_add(1, Ordering::SeqCst);
-    Some(report)
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        IN_FLIGHT.store(false, Ordering::SeqCst);
+        GENERATION.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 fn finish(trigger: Trigger, report: Report) -> Report {
@@ -305,14 +320,12 @@ fn finish(trigger: Trigger, report: Report) -> Report {
 
 /// 在后台线程检查（定时、设置页「现在检查」）。已经在检查时什么也不做，返回 false。
 pub fn start_in_background(trigger: Trigger) -> bool {
-    if IN_FLIGHT.swap(true, Ordering::SeqCst) {
+    let Some(in_flight) = InFlight::claim() else {
         return false;
-    }
-    GENERATION.fetch_add(1, Ordering::SeqCst);
+    };
     std::thread::spawn(move || {
+        let _in_flight = in_flight;
         finish(trigger, check(None));
-        IN_FLIGHT.store(false, Ordering::SeqCst);
-        GENERATION.fetch_add(1, Ordering::SeqCst);
     });
     true
 }
@@ -366,6 +379,22 @@ mod tests {
     const FIRST: Duration = Duration::from_secs(20);
     const DAY: Duration = Duration::from_secs(24 * 3600);
     const HOUR: Duration = Duration::from_secs(3600);
+
+    #[test]
+    fn a_check_that_panics_does_not_block_later_checks() {
+        // 检查在后台线程里跑；中途 panic 时「正在检查」必须放开，否则这次运行里再也不会自动更新。
+        let claim = InFlight::claim().expect("nothing else is checking");
+        assert!(in_flight());
+        assert!(InFlight::claim().is_none(), "同一时间只跑一次检查");
+        let panicked = std::thread::spawn(move || {
+            let _in_flight = claim;
+            panic!("check blew up");
+        })
+        .join();
+        assert!(panicked.is_err());
+        assert!(!in_flight());
+        assert!(InFlight::claim().is_some());
+    }
 
     #[test]
     fn schedule_checks_daily_and_retries_failures_within_the_hour() {

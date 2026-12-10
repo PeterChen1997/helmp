@@ -396,6 +396,23 @@ fn find_entry(id: &str) -> Option<Entry> {
         .find(|entry| entry.id == id)
 }
 
+/// 用复制好的 `staging` 换掉 `dest`（旧的先挪到 `old`）。换不上时把旧的挪回去：
+/// 留在 `old` 里的话，插件会从列表里消失，下一次安装还会把它当残留删掉。
+fn swap_in(staging: &Path, dest: &Path, old: &Path) -> Result<()> {
+    let had_old = dest.exists();
+    if had_old {
+        std::fs::rename(dest, old).with_context(|| format!("move {} aside", dest.display()))?;
+    }
+    if let Err(err) = std::fs::rename(staging, dest) {
+        if had_old {
+            let _ = std::fs::rename(old, dest);
+        }
+        return Err(err).with_context(|| format!("install into {}", dest.display()));
+    }
+    let _ = std::fs::remove_dir_all(old);
+    Ok(())
+}
+
 pub fn install(_server: &Server, args: &Value) -> Result<ToolOutput> {
     let src = absolute(required(args, "dir")?)?;
     let entry = registry::load_dir(&src, Source::User);
@@ -445,13 +462,7 @@ pub fn install(_server: &Server, args: &Value) -> Result<ToolOutput> {
         copy_dir(&src, &staging)?;
         // 内容指纹是确认键的一部分：覆盖一个已启用、会运行代码的插件，文件不同就回到待确认。
         registry::write_code_stamp(&staging)?;
-        if dest.exists() {
-            std::fs::rename(&dest, &old)
-                .with_context(|| format!("move {} aside", dest.display()))?;
-        }
-        std::fs::rename(&staging, &dest)
-            .with_context(|| format!("install into {}", dest.display()))?;
-        let _ = std::fs::remove_dir_all(&old);
+        swap_in(&staging, &dest, &old)?;
     }
 
     let installed = registry::load_dir(&dest, Source::User);
@@ -858,6 +869,28 @@ mod tests {
             scaffold(&json!({"id": "dev.helmp.flomo", "name": "X", "dir": root.join("f")}))
                 .is_err()
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_install_keeps_the_installed_version() {
+        // 覆盖安装换不上新目录时，用户原来装着的那份必须还在原位，不能两头落空。
+        let root = std::env::temp_dir().join(format!("helmp-mcp-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (dest, old) = (root.join("com.example.a"), root.join(".com.example.a.old"));
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("plugin.json"), "v1").unwrap();
+
+        assert!(swap_in(&root.join(".missing"), &dest, &old).is_err());
+        assert_eq!(std::fs::read_to_string(dest.join("plugin.json")).unwrap(), "v1");
+        assert!(!old.exists());
+
+        let staging = root.join(".com.example.a.installing");
+        std::fs::create_dir_all(&staging).unwrap();
+        std::fs::write(staging.join("plugin.json"), "v2").unwrap();
+        swap_in(&staging, &dest, &old).unwrap();
+        assert_eq!(std::fs::read_to_string(dest.join("plugin.json")).unwrap(), "v2");
+        assert!(!old.exists() && !staging.exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 
