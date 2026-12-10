@@ -49,6 +49,12 @@ fn is_github(url: &str) -> bool {
     url.starts_with("https://github.com/") || url.starts_with("https://api.github.com/")
 }
 
+/// 更新源与安装包只从 https 取：明文 http 在路上能被改掉清单（指向别的安装包）和安装包本身。
+/// 本机回环地址除外（测试的假服务、自己起的镜像）。
+pub fn secure_url(url: &str) -> bool {
+    url.starts_with("https://") || (url.starts_with("http://") && is_loopback(url))
+}
+
 pub fn is_loopback(url: &str) -> bool {
     let authority = url
         .split_once("://")
@@ -80,8 +86,8 @@ fn get(
     global_timeout: Option<Duration>,
     progress: &mut dyn FnMut(u64, Option<u64>),
 ) -> Result<Vec<u8>> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        bail!(trf!("地址必须是 http(s)：{url}", "Must be an http(s) URL: {url}"));
+    if !secure_url(url) {
+        bail!(trf!("地址必须是 https：{url}", "Must be an https URL: {url}"));
     }
     if crate::effects::dry_run() && !is_loopback(url) {
         bail!(trf!(
@@ -274,6 +280,18 @@ mod tests {
             feed_urls(&config),
             vec!["https://a.example/latest.json", "https://b.example/x.json"]
         );
+    }
+
+    #[test]
+    fn only_https_or_loopback_is_fetched() {
+        // 用户改过的 feed_url、清单里的下载地址都走这里：明文 http 一律不取，免得路上被换成别的包。
+        assert!(secure_url("https://blog.peterchen97.cn/helmp/releases/latest.json"));
+        assert!(secure_url("http://127.0.0.1:8080/latest.json"));
+        assert!(!secure_url("http://mirror.example.com/latest.json"));
+        assert!(!secure_url("http://127.0.0.1.evil.com/latest.json"));
+        assert!(!secure_url("file:///etc/passwd"));
+        let err = get("http://mirror.example.com/latest.json", 1024, None, &mut |_, _| {}).unwrap_err();
+        assert!(err.to_string().contains("https"), "{err}");
     }
 
     #[test]

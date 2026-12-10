@@ -28,6 +28,9 @@ pub mod websearch;
 
 use std::sync::Arc;
 
+/// 查询末尾「 !」= 跳过确认页。深链接要把它从外来的查询里去掉，见 `crate::deeplink::parse`。
+pub(crate) use scripts::args::strip_confirmation;
+
 use crate::provider::Provider;
 
 pub fn all() -> Vec<Arc<dyn Provider>> {

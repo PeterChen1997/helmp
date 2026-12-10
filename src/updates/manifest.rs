@@ -104,10 +104,6 @@ pub fn valid_sha256(hex: &str) -> bool {
     hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn valid_url(url: &str) -> bool {
-    url.starts_with("https://") || url.starts_with("http://")
-}
-
 /// 解析并校验清单。所有问题一次列出。
 pub fn parse(text: &str) -> Result<Manifest> {
     let raw: RawManifest = serde_json::from_str(text).map_err(|err| {
@@ -161,10 +157,10 @@ pub fn parse(text: &str) -> Result<Manifest> {
             problems.push(trf!("{name} 没有下载地址", "{name} has no download URLs"));
         }
         for url in &asset.urls {
-            if !valid_url(url) {
+            if !super::feed::secure_url(url) {
                 problems.push(trf!(
-                    "{name} 的下载地址必须是 http(s)：{url}",
-                    "{name}: download URLs must be http(s): {url}"
+                    "{name} 的下载地址必须是 https：{url}",
+                    "{name}: download URLs must be https: {url}"
                 ));
             }
         }
@@ -290,13 +286,22 @@ pub(crate) mod tests {
         let text = serde_json::json!({
             "version": "latest", "published_at": "",
             "assets": [{"name": "../evil.zip", "kind": "zip", "size": 0, "sha256": "XYZ",
-                        "urls": ["file:///etc/passwd"]}]
+                        "urls": ["file:///etc/passwd", "http://mirror.example.com/a.zip"]}]
         })
         .to_string();
         // 断言按英文文案写：测试进程的界面语言随系统，固定下来才稳定。
         crate::i18n::with_lang(crate::i18n::Lang::En, || {
             let err = format!("{:#}", parse(&text).unwrap_err());
-            for needle in ["latest", "published_at", "evil", "sha256", "size", "http(s)"] {
+            for needle in [
+                "latest",
+                "published_at",
+                "evil",
+                "sha256",
+                "size",
+                "must be https: file:///etc/passwd",
+                // 明文 http 的下载地址在路上能被换成别的包。
+                "must be https: http://mirror.example.com/a.zip",
+            ] {
                 assert!(err.contains(needle), "缺少 {needle}：{err}");
             }
         });

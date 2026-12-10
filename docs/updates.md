@@ -42,7 +42,7 @@ Override the list with `HELMP_UPDATE_FEED` (takes precedence) or `updates.feed_u
 ```
 
 - `version` is compared as semver: numeric fields by value, a pre-release sorts before its release, build metadata is ignored.
-- All problems are reported together: unsafe asset names, a `sha256` that isn't 64 hex digits, an implausible size (over 512 MB), non-http(s) URLs, no zip.
+- All problems are reported together: unsafe asset names, a `sha256` that isn't 64 hex digits, an implausible size (over 512 MB), URLs that aren't https (plain `http://` is only accepted for loopback addresses), no zip.
 - Download URLs are tried in order. A file that downloads but doesn't match `size` and `sha256` is refused outright rather than retried from another URL: the manifest and the file disagree.
 - An unknown `kind` is kept but never chosen, so a future format doesn't break older versions.
 - If `minimum_macos` is newer than this Mac, Settings › About says so and offers no install button.

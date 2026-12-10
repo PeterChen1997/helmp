@@ -56,7 +56,14 @@ pub fn parse(url: &str) -> Option<Link> {
             .map(|(_, value)| percent_decode(value))
             .filter(|value| !value.is_empty())
     };
-    let q = param("q");
+    // 链接可能来自任意网页：带进来的查询不能自带「 !」（跳过危险命令的确认页，见 `strip_confirmation`），
+    // 否则 `helmp://show?q=关机 !` 之后一次回车就直接关机。
+    let q = param("q").map(|mut q| {
+        while let Some(rest) = crate::providers::strip_confirmation(&q) {
+            q = rest.to_string();
+        }
+        q
+    });
     if let Some(rest) = path.trim_matches('/').strip_prefix("plugin/") {
         let (plugin, command) = rest.split_once('/')?;
         let valid = |part: &str| !part.is_empty() && !part.contains('/');
@@ -67,7 +74,12 @@ pub fn parse(url: &str) -> Option<Link> {
         });
     }
     let mut parts = path.trim_matches('/').split('/');
-    match (parts.next()?, parts.next()) {
+    let (action, target) = (parts.next()?, parts.next());
+    // 多出来的路径段不认：`settings/models/x` 不是「打开模型设置」。
+    if parts.next().is_some() {
+        return None;
+    }
+    match (action, target) {
         ("show" | "", None) => Some(Link::Show { query: q }),
         ("scope", Some(id)) if !id.is_empty() => Some(Link::Scope {
             id: id.to_string(),
@@ -374,6 +386,9 @@ mod tests {
         // 拼错的页面或动作不能悄悄退化成别的操作（比如打开设置首页）。
         for url in [
             "helmp://settings/nope",
+            "helmp://settings/models/extra",
+            "helmp://scope/clipboard/extra",
+            "helmp://hide/now/please",
             "helmp://scope/",
             "helmp://launch",
             "helmp://plugin/dev.helmp.flomo",
@@ -383,6 +398,32 @@ mod tests {
         ] {
             assert_eq!(parse(url), None, "{url}");
         }
+    }
+
+    #[test]
+    fn links_cannot_pre_confirm_dangerous_commands() {
+        // 查询末尾的「 !」是用户自己打出来跳过确认页的；网页里的链接带上它，回车一次就清空废纸篓 / 关机。
+        assert_eq!(
+            parse("helmp://show?q=shutdown%20!"),
+            Some(Link::Show { query: Some("shutdown".into()) })
+        );
+        assert_eq!(
+            parse("helmp://show?q=empty+trash+!+!"),
+            Some(Link::Show { query: Some("empty trash".into()) })
+        );
+        assert_eq!(
+            parse("helmp://plugin/dev.helmp.flomo/memo?q=hi%20!"),
+            Some(Link::Plugin {
+                plugin: "dev.helmp.flomo".into(),
+                command: "memo".into(),
+                query: Some("hi".into()),
+            })
+        );
+        // 正常句子里的感叹号不受影响。
+        assert_eq!(
+            parse("helmp://scope/translate?q=Hello!"),
+            Some(Link::Scope { id: "translate".into(), query: Some("Hello!".into()) })
+        );
     }
 
     #[test]
