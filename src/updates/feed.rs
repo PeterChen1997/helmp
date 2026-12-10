@@ -69,8 +69,10 @@ pub fn is_loopback(url: &str) -> bool {
     matches!(host.as_str(), "127.0.0.1" | "localhost" | "[::1]")
 }
 
-fn agent(global: Option<Duration>) -> ureq::Agent {
+fn agent(global: Option<Duration>, https_only: bool) -> ureq::Agent {
     ureq::Agent::config_builder()
+        // https 的地址连重定向也只走 https：否则服务器（或路上的人）一个 302 就把下载降回明文。
+        .https_only(https_only)
         .timeout_global(global)
         .timeout_connect(Some(Duration::from_secs(15)))
         .timeout_per_read(Some(Duration::from_secs(30)))
@@ -95,7 +97,7 @@ fn get(
             "No network in dry-run mode: {url} (point HELMP_UPDATE_FEED at a local address)"
         ));
     }
-    let mut response = match agent(global_timeout)
+    let mut response = match agent(global_timeout, url.starts_with("https://"))
         .get(url)
         .header("Accept", "application/json, application/octet-stream, */*")
         .call()
