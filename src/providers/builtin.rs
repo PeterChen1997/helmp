@@ -54,11 +54,7 @@ const COMMANDS: [Command; 2] = [
             tint: Tint::Graphite,
         },
         action_title: ("退出", "Quit"),
-        run: || {
-            // 直接退出不走 on_app_quit：先结束插件的定时脚本，免得留在后台。
-            crate::providers::plugins::schedule::stop_all();
-            std::process::exit(0)
-        },
+        run: || Ok(Outcome::Quit),
     },
 ];
 
@@ -145,6 +141,14 @@ mod tests {
             }
         );
         assert!(find("退出", "builtin:quit").is_some());
+    }
+
+    #[test]
+    fn quit_hands_over_to_the_ui_thread() {
+        // 动作在后台线程执行：自己 `process::exit` 会绕过 on_app_quit，
+        // 500ms 防抖内的便签编辑、排队的遥测、录到一半的视频都会丢。必须交给界面线程正常退出。
+        let quit = find("quit", "builtin:quit").expect("quit 应找到退出");
+        assert_eq!(quit.action.run().unwrap(), Outcome::Quit);
     }
 
     #[test]

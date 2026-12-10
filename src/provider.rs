@@ -43,6 +43,9 @@ pub enum Outcome {
     Capture(crate::capture::Request),
     /// 便签操作（新建、钉回桌面、删除），交给界面主线程管理窗口与队列。
     Notes(crate::providers::notes::NotesRequest),
+    /// 退出 Helmp。动作在后台线程执行，不能自己 `process::exit`：交给界面线程走 `cx.quit()`，
+    /// 由 main.rs 的 `on_app_quit` 冲刷便签、停掉子进程、把排队的遥测发完。
+    Quit,
 }
 
 /// 执行时框架传给动作的输入：表单视图下是各字段的值。

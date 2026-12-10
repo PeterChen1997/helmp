@@ -1511,6 +1511,11 @@ impl Launcher {
                             });
                             return;
                         }
+                        Ok(Outcome::Quit) => {
+                            this.executed = true;
+                            cx.defer(|cx| cx.quit());
+                            return;
+                        }
                         Ok(Outcome::Show(detail)) => detail,
                         Ok(Outcome::Message(message)) => Detail {
                             title: item.title.clone(),

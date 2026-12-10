@@ -755,6 +755,8 @@ pub(crate) fn outcome_text(outcome: Outcome) -> String {
         Outcome::EnterScopeWith(scope, text) => lines.push(format!("enter scope {scope}: {text}")),
         Outcome::OpenSettingsPage(page) => lines.push(format!("open settings: {page:?}")),
         Outcome::Dismiss => lines.push("dismiss".to_string()),
+        // 命令行里没有正在运行的 Helmp 可退，只回报。
+        Outcome::Quit => lines.push("quit".to_string()),
         Outcome::Capture(mode) => lines.push(format!("open capture: {}", mode.name())),
         Outcome::Notes(req) => lines.push(format!("notes: {}", req.describe())),
         Outcome::Show(detail) => {

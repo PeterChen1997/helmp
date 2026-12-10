@@ -236,11 +236,8 @@ fn run(command: MenuCommand, cx: &mut App) {
             }
             crate::settings::open_page(cx, crate::settings::Page::About);
         }
-        MenuCommand::Quit => {
-            // MCP 服务器子进程随 Helmp 一起结束（不等它们自己发现 stdin 关了）。
-            crate::providers::mcp::manager::global().stop_all();
-            cx.quit()
-        }
+        // 收尾（便签、子进程、遥测）都在 main.rs 的 on_app_quit 里。
+        MenuCommand::Quit => cx.quit(),
     }
 }
 

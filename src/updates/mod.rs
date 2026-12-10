@@ -474,8 +474,7 @@ pub fn start(cx: &mut gpui_kit::App) {
                 check_in_background(true);
             }
             if QUIT_REQUESTED.swap(false, Ordering::SeqCst) {
-                // 与菜单「退出」相同：MCP 服务器子进程一起结束。助手在等这个进程退出。
-                crate::providers::mcp::manager::global().stop_all();
+                // 与菜单「退出」相同，收尾在 on_app_quit 里。助手在等这个进程退出。
                 cx.update(|cx| cx.quit());
                 break;
             }

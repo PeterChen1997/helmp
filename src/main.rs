@@ -113,6 +113,20 @@ fn run_gui(engine: Engine) {
             let quiet_self_test = std::env::var_os("HELMP_SELF_TEST_NOTES_QUIT").is_some()
                 || notes_demo
                 || notes_recover;
+            // 退出时进程直接结束、不会走到 Sentry guard 的 drop：同步冲刷 debounce 内的便签编辑，并把排队的错误发完。
+            // 要在下面第一个可能 `cx.quit()` 的地方（热键注册失败）之前注册，否则那次上报发不出去。
+            cx.on_app_quit(|cx| {
+                // 插件定时脚本在自己的进程组里：不结束它们就会在 Helmp 退出后留在后台。
+                providers::plugins::schedule::stop_all();
+                // MCP 服务器子进程同理：不等它们自己发现 stdin 关了。
+                providers::mcp::manager::global().stop_all();
+                providers::notes::flush_on_quit(cx);
+                // 还在录屏：先停下并等 mp4 写完，不留打不开的半截文件。
+                capture::record::stop_for_quit(cx);
+                telemetry::flush();
+                async {}
+            })
+            .detach();
             if !quiet_self_test {
                 if let Err(err) = hotkey::register_toggle(cx, window, launcher.clone()) {
                     // 大声失败：热键注册不上整个 App 就没有意义。
@@ -125,17 +139,6 @@ fn run_gui(engine: Engine) {
             }
             providers::notes::restore_on_launch(cx);
             telemetry::launched();
-            // 退出时进程直接结束、不会走到 Sentry guard 的 drop：同步冲刷 debounce 内的便签编辑，并把排队的错误发完。
-            cx.on_app_quit(|cx| {
-                // 插件定时脚本在自己的进程组里：不结束它们就会在 Helmp 退出后留在后台。
-                providers::plugins::schedule::stop_all();
-                providers::notes::flush_on_quit(cx);
-                // 还在录屏：先停下并等 mp4 写完，不留打不开的半截文件。
-                capture::record::stop_for_quit(cx);
-                telemetry::flush();
-                async {}
-            })
-            .detach();
             if !quiet_self_test {
                 // 自动检查更新的定时、面板命令的检查请求、安装就绪后退出（见 src/updates）。
                 updates::start(cx);
