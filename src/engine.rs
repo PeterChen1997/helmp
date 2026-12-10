@@ -153,12 +153,21 @@ impl Engine {
         self.enabled().find(|candidate| candidate.id() == provider)
     }
 
+    /// 各 provider 的推荐项（等你处理的会话、快捷命令），不带最近使用。
+    /// 菜单栏每 2 秒要一次等待中的会话：走这里，不必每次连「最近使用」一起重建（那边会重查原结果、回写历史）。
+    pub fn suggestions(&self) -> Vec<Item> {
+        i18n::pinned(|| group(self.suggested()))
+    }
+
+    fn suggested(&self) -> Vec<Item> {
+        self.enabled()
+            .flat_map(|provider| provider.suggestions())
+            .collect()
+    }
+
     /// 首页：各 provider 的推荐项（等你处理、快捷命令）加最近使用。
     fn home(&self) -> Vec<Item> {
-        let mut items: Vec<Item> = self
-            .enabled()
-            .flat_map(|provider| provider.suggestions())
-            .collect();
+        let mut items = self.suggested();
         // 「Helmp 设置」已不在搜索结果里，旧的最近使用记录也别再露出来。
         let recent = history::recent().into_iter().filter(|entry| entry.id != "builtin:settings");
         for entry in recent.take(RECENT_ON_HOME) {
@@ -262,14 +271,12 @@ impl Engine {
         let lower = query.to_lowercase();
         let config = crate::config::get();
         self.enabled()
-            .filter_map(|provider| provider.scope())
-            .find_map(|scope| {
+            .filter_map(|provider| Some((provider, provider.scope()?)))
+            .find_map(|(provider, scope)| {
                 // 设置 › 扩展里的别名也能当前缀用：别名 `j` → 输入「j 」进入。
-                let alias = self
-                    .providers
-                    .iter()
-                    .find(|p| p.scope().is_some_and(|s| s.id == scope.id))
-                    .and_then(|p| config.extensions.get(p.id()))
+                let alias = config
+                    .extensions
+                    .get(provider.id())
                     .and_then(|ext| ext.alias.clone())
                     .filter(|alias| !alias.trim().is_empty())
                     .map(|alias| format!("{} ", alias.trim().to_lowercase()));
@@ -525,6 +532,53 @@ mod tests {
         assert!(engine.scope("nobody:greet").is_none());
         assert!(engine.query_scoped("nobody:greet", "Ada", "").is_empty());
         assert!(engine.scope("cmd").is_none());
+    }
+
+    /// 有自己的范围（前缀 `pp `）和一条「等你处理」推荐项的插件。
+    struct Scoped;
+
+    impl Provider for Scoped {
+        fn id(&self) -> &'static str {
+            "scoped"
+        }
+        fn query(&self, _: &str) -> Vec<Item> {
+            Vec::new()
+        }
+        fn scope(&self) -> Option<Scope> {
+            Some(Scope {
+                id: "scoped".into(),
+                label: "Scoped".into(),
+                tint: Tint::Green,
+                prefixes: vec!["pp ".into()],
+                placeholder: String::new(),
+                filters: Vec::new(),
+            })
+        }
+        fn suggestions(&self) -> Vec<Item> {
+            vec![item("Fix login", waiting_section(), 900)]
+        }
+    }
+
+    #[test]
+    fn a_scope_prefix_enters_the_scope_and_keeps_the_rest_of_the_query() {
+        // 「cb 关键词」这类前缀是进入范围最快的路：前缀不分大小写，后面的文字原样留给范围里的搜索。
+        let engine = Engine::new(vec![Arc::new(Slow), Arc::new(Scoped)]);
+        let (scope, rest) = engine.resolve_prefix("PP Hello World").expect("前缀命中");
+        assert_eq!((scope.id.as_str(), rest.as_str()), ("scoped", "Hello World"));
+        // 没打完前缀（少了空格）、或只是恰好以这两个字母开头的词，都还是全局搜索。
+        assert!(engine.resolve_prefix("pp").is_none());
+        assert!(engine.resolve_prefix("ppt").is_none());
+    }
+
+    #[test]
+    fn suggestions_are_the_providers_own_and_leave_recents_out() {
+        // 菜单栏每 2 秒取一次等待中的会话：只要各插件的推荐项，不能把「最近使用」也带出来
+        // （那一组要重查原结果、回写历史，放在 2 秒一次的轮询里是白费）。
+        let engine = Engine::new(vec![Arc::new(Slow), Arc::new(Scoped)]);
+        let items = engine.suggestions();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].title, "Fix login");
+        assert!(items.iter().all(|item| !item.id.starts_with(RECENT_ID_PREFIX)));
     }
 
     #[test]

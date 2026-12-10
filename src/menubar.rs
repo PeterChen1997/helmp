@@ -6,7 +6,7 @@
 //!   设置、检查更新、退出。右侧快捷键取自 `hotkey::active`，即真实生效的组合。
 //! - 「检查更新…」打开设置 › 关于并开始检查（结果显示在那里）；已发现新版本时改为「更新到 x.y.z…」，
 //!   点了只打开关于页，由用户在那里确认下载安装。
-//! - 每 2 秒用 `engine.query("")` 刷新等待中的会话；菜单展开期间不重建，避免条目在鼠标下跳动。
+//! - 每 2 秒用 `engine.suggestions()` 刷新等待中的会话；菜单展开期间不重建，避免条目在鼠标下跳动。
 //! - 遵守 `config.general.show_menubar_icon`，通过 `config::subscribe` 实时生效。
 //!
 //! NSMenu 的回调在 AppKit 主线程触发：回调只把命令投进 channel 并 `WAKE.notify()`，由 GPUI 前台任务
@@ -150,7 +150,7 @@ pub fn install(cx: &mut App) {
                     // 查询与按分组名筛选在同一种语言里做：分组名随语言变。
                     let waiting = cx
                         .background_executor()
-                        .spawn(async move { i18n::pinned(|| waiting(engine.query(""))) })
+                        .spawn(async move { i18n::pinned(|| waiting(engine.suggestions())) })
                         .await;
                     bar.set_waiting(waiting);
                 }
