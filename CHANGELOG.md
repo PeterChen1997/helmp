@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.33] - 2026-12-11
+
 ### Fixed
 
 - Editing a sticky note: the arrow keys move the cursor again, including with Shift (extend the selection), Option (by word) and Command (line start / end), and Home, End, Page Up/Down and Forward Delete work. ⌘C, ⌘X, ⌘V, ⌘A, ⌘Z and ⇧⌘Z now work on the selected text.
@@ -762,7 +764,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.32...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.33...HEAD
+[0.4.33]: https://github.com/PeterChen1997/helmp/compare/v0.4.32...v0.4.33
 [0.4.32]: https://github.com/PeterChen1997/helmp/compare/v0.4.31...v0.4.32
 [0.4.31]: https://github.com/PeterChen1997/helmp/compare/v0.4.30...v0.4.31
 [0.4.30]: https://github.com/PeterChen1997/helmp/compare/v0.4.29...v0.4.30
