@@ -113,6 +113,15 @@ pub fn self_test_insert_text(text: &str, cx: &mut App) -> bool {
     })
 }
 
+/// 图形自检：对正在编辑的便签的原生编辑器做点什么（真实 NSEvent 按键 / 鼠标、读写选区）；
+/// 没有正在编辑的便签时用 `note:<n>` 选中的那张（还没进编辑，用来测「第一下点击 / 拖动」）。
+pub fn self_test_with_editor<R>(cx: &mut App, f: impl FnOnce(&RichEditor) -> R) -> Option<R> {
+    let selected = self_test_note_lock().read().expect("self test note lock").clone();
+    let id = cx.global::<NotesManager>().editing_id.clone().or(selected)?;
+    let view = cx.global::<NotesManager>().windows.get(&id).map(|e| e.view.clone())?;
+    view.read(cx).editor.as_ref().map(f)
+}
+
 /// 图形演示（录屏取证用，`HELMP_SELF_TEST_NOTES_DEMO`）：依次悬停展开中间 / 顶部耳标（看让位动画）、
 /// 编辑中间那张并写入 Markdown、退出编辑看渲染、改大小，每步打印状态；最后退出。
 pub fn self_test_demo(cx: &mut App) {

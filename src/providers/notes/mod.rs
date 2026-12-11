@@ -14,7 +14,7 @@ mod window;
 pub use window::{
     NotesRequest, all_hidden, dock_all, flush_on_quit, handle, menu_generation,
     restore_on_launch, save_failed, self_test_begin_edit, self_test_clear, self_test_debug_state, self_test_demo, self_test_insert_text,
-    self_test_select, self_test_target, toggle_visibility,
+    self_test_select, self_test_target, self_test_with_editor, toggle_visibility,
 };
 
 use std::cmp::Reverse;

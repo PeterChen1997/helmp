@@ -490,6 +490,46 @@ fn self_test(cx: &mut App, window: AnyWindowHandle, launcher: Entity<Launcher>, 
                     println!("self-test key {token}: capture={}", cx.update(capture::debug_state));
                     continue;
                 }
+                // 便签原生编辑器（需先 `note-edit:<n>`）：`note-key:<键>` 送一个真实 NSEvent 按键（如 `left`、
+                // `shift-alt-right`、`cmd-c`），`note-sel:<起>,<长>` 设选区，`note-mouse:<起>,<止>,<连击>[,shift]`
+                // 在两个字符之间按下拖动松开。之后打印选区和正文。
+                if let Some(rest) = token.strip_prefix("note-key:") {
+                    let is_key = match note_key_event(rest) {
+                        Some((code, chars, flags)) => cx.update(|cx| {
+                            providers::notes::self_test_with_editor(cx, |e| e.self_test_key(code, &chars, flags))
+                        }),
+                        None => {
+                            println!("self-test key {token}: 不认识的键");
+                            continue;
+                        }
+                    };
+                    cx.background_executor().timer(Duration::from_millis(80)).await;
+                    print_note_editor(token, is_key, cx);
+                    continue;
+                }
+                if let Some(rest) = token.strip_prefix("note-sel:") {
+                    let n: Vec<usize> = rest.split(',').filter_map(|s| s.parse().ok()).collect();
+                    if let [at, len] = n[..] {
+                        cx.update(|cx| providers::notes::self_test_with_editor(cx, |e| e.select_for_test(at, len)));
+                    }
+                    print_note_editor(token, None, cx);
+                    continue;
+                }
+                if let Some(rest) = token.strip_prefix("note-mouse:") {
+                    let parts: Vec<&str> = rest.split(',').collect();
+                    let n: Vec<usize> = parts.iter().filter_map(|s| s.parse().ok()).collect();
+                    if let [from, to, clicks, ..] = n[..] {
+                        let shift = parts.contains(&"shift");
+                        cx.update(|cx| {
+                            providers::notes::self_test_with_editor(cx, |e| {
+                                e.self_test_mouse(from, to, isize::try_from(clicks).unwrap_or(1), shift)
+                            })
+                        });
+                    }
+                    cx.background_executor().timer(Duration::from_millis(900)).await;
+                    print_note_editor(token, None, cx);
+                    continue;
+                }
                 if token == "notes-debug" {
                     println!(
                         "self-test key {token}: {}",
@@ -889,6 +929,48 @@ fn send_native_key(window: &mut Window, ch: char) {
         return;
     }
     post_hid_key(ch);
+}
+
+/// 自检 `note-key:` 的键 → (keyCode, 字符, 修饰键)。方向键等功能键和真实键盘一样带 Function 标志。
+fn note_key_event(spec: &str) -> Option<(u16, String, objc2_app_kit::NSEventModifierFlags)> {
+    use objc2_app_kit::NSEventModifierFlags as F;
+    let mut parts: Vec<&str> = spec.split('-').collect();
+    let key = parts.pop()?;
+    let fk = |c: u32| char::from_u32(c).map(String::from);
+    let (code, chars, mut flags) = match key {
+        "left" => (123, fk(0xF702)?, F::Function | F::NumericPad),
+        "right" => (124, fk(0xF703)?, F::Function | F::NumericPad),
+        "down" => (125, fk(0xF701)?, F::Function | F::NumericPad),
+        "up" => (126, fk(0xF700)?, F::Function | F::NumericPad),
+        "home" => (115, fk(0xF729)?, F::Function),
+        "end" => (119, fk(0xF72B)?, F::Function),
+        "backspace" => (51, "\u{7f}".into(), F::empty()),
+        "delete" => (117, fk(0xF728)?, F::Function),
+        key => {
+            let ch = key.chars().next().filter(|_| key.chars().count() == 1)?;
+            (key_code(ch)?, ch.to_string(), F::empty())
+        }
+    };
+    for m in parts {
+        flags |= match m {
+            "cmd" => F::Command,
+            "shift" => F::Shift,
+            "alt" => F::Option,
+            "ctrl" => F::Control,
+            _ => return None,
+        };
+    }
+    Some((code, chars, flags))
+}
+
+fn print_note_editor(token: &str, is_key: Option<bool>, cx: &mut AsyncApp) {
+    let state = cx.update(|cx| providers::notes::self_test_with_editor(cx, |e| (e.selection(), e.text())));
+    match state {
+        Some(((at, len), text)) => {
+            println!("self-test key {token}: key={is_key:?} sel={at}+{len} text={text:?}");
+        }
+        None => println!("self-test key {token}: 没有正在编辑的便签"),
+    }
 }
 
 fn key_code(ch: char) -> Option<u16> {

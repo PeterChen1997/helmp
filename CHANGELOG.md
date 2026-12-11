@@ -6,6 +6,16 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Editing a sticky note: the arrow keys move the cursor again, including with Shift (extend the selection), Option (by word) and Command (line start / end), and Home, End, Page Up/Down and Forward Delete work. ⌘C, ⌘X, ⌘V, ⌘A, ⌘Z and ⇧⌘Z now work on the selected text.
+
+### 简体中文
+
+#### 修复
+
+- 编辑便签时方向键又能移动光标了，Shift（扩展选区）、Option（按词）、Command（行首 / 行尾）组合也都能用，Home、End、Page Up/Down 和向前删除同样生效；选中文字后 ⌘C、⌘X、⌘V、⌘A、⌘Z、⇧⌘Z 能用了。
+
 ## [0.4.32] - 2026-12-10
 
 ### Fixed
