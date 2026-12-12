@@ -6,6 +6,36 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.34] - 2026-12-12
+
+### Changed
+
+- The selection highlight in the launcher is now one panel that glides between rows, and the panel resizes along a single curve when you enter or leave a scope with Tab / Esc (you can reverse it midway). Corner radii and animation timings are unified, and every animation honors "Reduce motion" in System Settings.
+- Press Tab with an empty query or no results to list all extensions.
+- File results that arrive late are appended at the end, so rows you are already looking at no longer jump.
+- The clipboard history explains why it is empty, the Connect / Test buttons in Settings show that they are working, and the "Copied" toast after a screenshot fades out.
+
+### Fixed
+
+- After typing, the selection moves to the first row of the new results. Before, it could stay on a row from the previous query and Return might open the wrong item.
+- Editing the source text in Translate cancels the request in flight, so an outdated translation no longer flashes in.
+- In screenshot selection the pointer now changes with its position: a move cursor inside the selection, resize arrows on edges and corners, and a crosshair outside — even when Helmp is not the frontmost app.
+
+### 简体中文
+
+#### 改动
+
+- 启动器的选中态改成一块底板在行间滑动；Tab / Esc 进出范围时面板宽高沿同一条曲线变化，中途可折返。圆角和动画时长统一，所有动画都遵守系统设置里的「减少动态效果」。
+- 输入为空或没有结果时按 Tab，列出全部扩展。
+- 晚到的文件结果追加在末尾，已经在看的行不再被挤走。
+- 剪贴板历史为空时说明原因；设置里的「连接」「测试连接」按钮有等待反馈；截图后的「已复制」提示会淡出。
+
+#### 修复
+
+- 打字后选中项跟到新结果的第一条。之前可能停在上一个查询的某一行，回车会打开错的条目。
+- 翻译里改动原文会作废在途请求，旧译文不再闪现。
+- 截图选区时鼠标指针按位置切换：选区内是移动、边和角是双向箭头、外面是十字准星，Helmp 不在前台时也一样。
+
 ## [0.4.33] - 2026-12-11
 
 ### Fixed
@@ -764,7 +794,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.33...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.34...HEAD
+[0.4.34]: https://github.com/PeterChen1997/helmp/compare/v0.4.33...v0.4.34
 [0.4.33]: https://github.com/PeterChen1997/helmp/compare/v0.4.32...v0.4.33
 [0.4.32]: https://github.com/PeterChen1997/helmp/compare/v0.4.31...v0.4.32
 [0.4.31]: https://github.com/PeterChen1997/helmp/compare/v0.4.30...v0.4.31
