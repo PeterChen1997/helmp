@@ -1,5 +1,6 @@
 //! 截图与钉图共用的图标按钮。标注工具及其选项只出现在截图遮罩里。
 
+use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui_kit::component::{
@@ -259,6 +260,7 @@ pub fn hint_audio_toggles(audio: Audio, on_edit: OnEdit) -> Vec<Stateful<Div>> {
             .h(px(22.))
             .rounded(px(11.))
             .cursor(CursorStyle::PointingHand)
+            .on_mouse_move(mark_hovered)
             .when(on, |d| d.bg(white().opacity(0.18)))
             .hover(|style| style.bg(white().opacity(0.26)))
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -315,6 +317,21 @@ pub fn options_offset(top: f64, bounds: Rect) -> Pixels {
     }
 }
 
+thread_local! {
+    /// 这次鼠标移动落在了工具栏、提示条上的控件里。它们比遮罩的根元素先收到同一个移动事件
+    /// （GPUI 的冒泡阶段子元素在前），根元素据此把指针交还给 GPUI（按钮上是手形、输入框是 I 形）。
+    static HOVERED: Cell<bool> = const { Cell::new(false) };
+}
+
+fn mark_hovered(_: &MouseMoveEvent, _: &mut Window, _: &mut App) {
+    HOVERED.with(|hovered| hovered.set(true));
+}
+
+/// 遮罩根元素处理鼠标移动时取走标记：true = 鼠标在工具栏这类自己管指针的控件上。
+pub fn take_hovered() -> bool {
+    HOVERED.with(|hovered| hovered.replace(false))
+}
+
 fn row(pal: &Palette) -> Div {
     div()
         .flex()
@@ -326,6 +343,7 @@ fn row(pal: &Palette) -> Div {
         .border_1()
         .border_color(pal.separator)
         .shadow_lg()
+        .on_mouse_move(mark_hovered)
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
 }

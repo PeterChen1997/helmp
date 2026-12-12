@@ -9,9 +9,10 @@ use gpui_kit::*;
 
 use super::annotation::{BLOCK_SIZES, Tool, WIDTHS};
 use super::geometry::{self, Handle, Hit, Rect};
+use super::pointer::{self, Pointer};
 use super::selector::{self, Effect, Selector, State};
 use super::toolbar::{self, Edit};
-use super::{Act, Mode, Primary, Session, Tab, act, is_close_key};
+use super::{Act, Mode, Primary, Session, Tab, act, is_close_key, native};
 use crate::i18n::tr;
 use crate::style::{self, Palette};
 
@@ -28,6 +29,8 @@ pub struct Overlay {
     focus: FocusHandle,
     /// 鼠标的最新位置（本屏坐标），决定光标形状。
     mouse: geometry::Point,
+    /// 鼠标在工具栏、提示条的控件上：指针归 GPUI（按钮手形、输入框 I 形），不按选区设。
+    on_ui: bool,
     hex: Entity<InputState>,
     /// 文字工具的输入框，和正在输入的那段字的左上角（本屏坐标）；没在输入时是 None。
     text: Entity<InputState>,
@@ -84,6 +87,7 @@ impl Overlay {
             index,
             focus,
             mouse: geometry::Point::default(),
+            on_ui: false,
             hex,
             text,
             typing: None,
@@ -281,6 +285,33 @@ impl Overlay {
         }
     }
 
+    /// 鼠标下此刻该用的指针（规则见 `pointer::pick`）。
+    fn pointer(&self, cx: &App) -> Pointer {
+        let session = self.session.read(cx);
+        let editor = &session.editor;
+        let on_text = editor.tool == Some(Tool::Text) && editor.text_at(self.mouse).is_some();
+        pointer::pick(
+            &session.selectors[self.index].state,
+            self.mouse,
+            editor.tool,
+            on_text,
+            editor.drawing(),
+        )
+    }
+
+    /// 把指针设成鼠标下该有的样子。只在本窗口收到的鼠标事件里调：鼠标就在这块遮罩上，
+    /// 而 `[NSCursor set]` 是全局的，别的屏的遮罩不能跟着改。屏幕外的图形自检不碰用户的指针。
+    fn show_pointer(&self, window: &mut Window, cx: &App) {
+        if super::offscreen() {
+            return;
+        }
+        if self.on_ui {
+            native::release_pointer(window);
+        } else {
+            native::set_pointer(window, self.pointer(cx));
+        }
+    }
+
     fn on_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let p = local(event.position);
         self.mouse = p;
@@ -340,12 +371,14 @@ impl Overlay {
             window.prevent_default();
             self.start_text(at, window, cx);
         }
+        self.show_pointer(window, cx);
         self.apply(effect, cx);
     }
 
-    fn on_move(&mut self, event: &MouseMoveEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_move(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         let p = local(event.position);
         self.mouse = p;
+        self.on_ui = super::toolbar::take_hovered();
         let index = self.index;
         let effect = self.session.update(cx, |session, cx| {
             if session.busy {
@@ -380,10 +413,11 @@ impl Overlay {
             cx.notify();
             effect
         });
+        self.show_pointer(window, cx);
         self.apply(effect, cx);
     }
 
-    fn on_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
+    fn on_up(&mut self, event: &MouseUpEvent, window: &mut Window, cx: &mut Context<Self>) {
         let p = local(event.position);
         let index = self.index;
         let effect = self.session.update(cx, |session, cx| {
@@ -404,6 +438,8 @@ impl Overlay {
             cx.notify();
             effect
         });
+        // 松手后选区刚定下来：鼠标停在角上就该马上是对角箭头，不必再动一下。
+        self.show_pointer(window, cx);
         self.apply(effect, cx);
     }
 
@@ -558,15 +594,18 @@ fn at(rect: Rect) -> Div {
         .h(px(rect.h as f32))
 }
 
-fn cursor_for(hit: Hit, pressing: bool) -> CursorStyle {
-    match hit {
-        Hit::Handle(Handle::TopLeft | Handle::BottomRight) => CursorStyle::ResizeUpLeftDownRight,
-        Hit::Handle(Handle::TopRight | Handle::BottomLeft) => CursorStyle::ResizeUpRightDownLeft,
-        Hit::Handle(Handle::Top | Handle::Bottom) => CursorStyle::ResizeUpDown,
-        Hit::Handle(Handle::Left | Handle::Right) => CursorStyle::ResizeLeftRight,
-        Hit::Inside if pressing => CursorStyle::ClosedHand,
-        Hit::Inside => CursorStyle::OpenHand,
-        Hit::Outside => CursorStyle::Crosshair,
+/// GPUI 那层的指针：工具栏按钮间的空隙沿用它，原生指针没接管时（屏幕外的图形自检）也是它。
+/// GPUI 没有四向移动指针，用张开的手代替。
+fn gpui_cursor(pointer: Pointer) -> CursorStyle {
+    match pointer {
+        Pointer::Crosshair => CursorStyle::Crosshair,
+        Pointer::Move | Pointer::OpenHand => CursorStyle::OpenHand,
+        Pointer::ResizeUpDown => CursorStyle::ResizeUpDown,
+        Pointer::ResizeLeftRight => CursorStyle::ResizeLeftRight,
+        Pointer::ResizeNorthWestSouthEast => CursorStyle::ResizeUpLeftDownRight,
+        Pointer::ResizeNorthEastSouthWest => CursorStyle::ResizeUpRightDownLeft,
+        Pointer::IBeam => CursorStyle::IBeam,
+        Pointer::ClosedHand => CursorStyle::ClosedHand,
     }
 }
 
@@ -653,22 +692,7 @@ impl Render for Overlay {
         let pressing = selector.pressing();
         let hole = selection.or(hover);
         let annotating = selected && session.editor.tool.is_some();
-        let cursor = if annotating && session.editor.tool == Some(Tool::Text) {
-            // 文字：在已落下的字上可以拖，空白处点一下打字。
-            if session.editor.text_at(self.mouse).is_some() {
-                if session.editor.drawing() {
-                    CursorStyle::ClosedHand
-                } else {
-                    CursorStyle::OpenHand
-                }
-            } else {
-                CursorStyle::IBeam
-            }
-        } else if annotating {
-            CursorStyle::Crosshair
-        } else {
-            cursor_for(selector.hit(self.mouse), pressing)
-        };
+        let cursor = gpui_cursor(self.pointer(cx));
         let ocr = session.mode == Mode::Ocr;
         // 「区域录屏」快捷键：松手就开录，不出工具栏。
         let direct = ocr || session.mode == Mode::Record;

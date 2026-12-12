@@ -25,6 +25,7 @@ pub mod history;
 mod native;
 mod overlay;
 mod pin;
+mod pointer;
 mod preview;
 pub mod record;
 mod result;

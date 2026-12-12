@@ -2,18 +2,21 @@
 //! 并在 GPUI 视图下面垫一层 NSImageView 显示截图（整屏冻结图可能有 5K，交给 Core Animation 画，
 //! 不进 GPUI 的纹理图集；钉图同理）。GPUI 只画半透明的选区、工具栏这些内容。
 
+use std::ffi::c_void;
+
 use gpui_kit::Window;
 use objc2::rc::Retained;
 use objc2::{AnyThread as _, MainThreadMarker};
 use objc2_app_kit::{
-    NSColor, NSImage, NSImageScaling, NSImageView, NSPopUpMenuWindowLevel,
+    NSColor, NSCursor, NSImage, NSImageScaling, NSImageView, NSPopUpMenuWindowLevel,
     NSScreenSaverWindowLevel, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowLevel,
     NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_core_graphics::CGImage;
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSData, NSNumber, NSPoint, NSRect, NSSize, NSString};
 
 use super::geometry::Rect;
+use super::pointer::Pointer;
 
 /// 截图窗口的种类，决定层级、能否激活 Helmp、隐藏 Helmp 时是否留下。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,4 +297,117 @@ pub fn presence(window: &Window) -> Presence {
             ns_window.collectionBehavior().0,
         ),
     }
+}
+
+/// 把截图遮罩的指针设成 `pointer`（鼠标在选区 / 遮罩区域上时，每次移动、按下、松开后调用）。
+///
+/// 不走 GPUI 的 `cursor()`：GPUI 在 macOS 上只给 **key window** 设指针（改它的 cursor rects），
+/// 鼠标在另一块屏的遮罩上、或者 Helmp 没真正拿到前台时，指针一直是别的 App 留下的箭头；
+/// GPUI 也没有四向移动指针。这里直接 `[NSCursor set]`，并关掉这个窗口的 cursor rects，
+/// 免得 AppKit 下一轮按 GPUI 记的样式把它改回去。鼠标移到工具栏这类 GPUI 控件上时用 [`release_pointer`] 交还。
+pub fn set_pointer(window: &Window, pointer: Pointer) {
+    let Some(ns_window) = crate::panel::ns_window(window) else {
+        return;
+    };
+    if ns_window.areCursorRectsEnabled() {
+        ns_window.disableCursorRects();
+    }
+    sets_cursor_in_background();
+    cursor(pointer).set();
+}
+
+/// 鼠标移到工具栏、提示条上的按钮和输入框上：指针交还给 GPUI（手形、I 形光标照旧）。
+pub fn release_pointer(window: &Window) {
+    let Some(ns_window) = crate::panel::ns_window(window) else {
+        return;
+    };
+    if ns_window.areCursorRectsEnabled() {
+        return;
+    }
+    ns_window.enableCursorRects();
+    // GPUI 在 cursor rects 关着时改过的样式要重新生效：让 AppKit 重建各视图的 cursor rects。
+    if let Some(content) = ns_window.contentView() {
+        for view in content.subviews().iter() {
+            ns_window.invalidateCursorRectsForView(&view);
+        }
+    }
+}
+
+fn cursor(pointer: Pointer) -> Retained<NSCursor> {
+    use objc2_app_kit::NSCursorFrameResizeDirections as Directions;
+    use objc2_app_kit::NSCursorFrameResizePosition as Position;
+    // 边和角用 macOS 15 起的公开接口 frameResizeCursor（Helmp 最低支持 15.0），就是拉窗口边框时的那套指针。
+    let frame = |position| NSCursor::frameResizeCursorFromPosition_inDirections(position, Directions::All);
+    match pointer {
+        Pointer::Crosshair => NSCursor::crosshairCursor(),
+        Pointer::Move => move_cursor(),
+        Pointer::ResizeUpDown => frame(Position::Top),
+        Pointer::ResizeLeftRight => frame(Position::Left),
+        Pointer::ResizeNorthWestSouthEast => frame(Position::TopLeft),
+        Pointer::ResizeNorthEastSouthWest => frame(Position::TopRight),
+        Pointer::IBeam => NSCursor::IBeamCursor(),
+        Pointer::OpenHand => NSCursor::openHandCursor(),
+        Pointer::ClosedHand => NSCursor::closedHandCursor(),
+    }
+}
+
+/// 系统自带的四向移动指针。AppKit 没有公开的「移动」指针；私有的 `+[NSCursor _moveCursor]` 在 macOS 27 上
+/// 一调就抛 NSInvalidArgumentException（实测），不能用。改用系统 HIServices 里的 `move` 指针图（矢量 PDF），
+/// 配上它 info.plist 里写的热点 (12, 12)。万一哪个系统版本没有这个文件，
+/// 退回张开的手（以前的样子，至少仍提示「可以拖」），并报一次。
+fn move_cursor() -> Retained<NSCursor> {
+    const MOVE_PDF: &str = "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/Frameworks/HIServices.framework/Versions/A/Resources/cursors/move/cursor.pdf";
+    thread_local! {
+        static MOVE: Option<Retained<NSCursor>> = {
+            let image = NSImage::initWithContentsOfFile(NSImage::alloc(), &NSString::from_str(MOVE_PDF));
+            if image.is_none() {
+                let err = anyhow::anyhow!("系统里没有四向移动指针图：{MOVE_PDF}");
+                eprintln!("helmp: {err}");
+                crate::telemetry::report("capture.move_cursor_missing", &err);
+            }
+            image.map(|image| {
+                NSCursor::initWithImage_hotSpot(NSCursor::alloc(), &image, NSPoint::new(12.0, 12.0))
+            })
+        };
+    }
+    MOVE.with(|cursor| cursor.clone()).unwrap_or_else(NSCursor::openHandCursor)
+}
+
+/// 让 Helmp 不在前台时也能改指针（一个进程设一次）。
+///
+/// 截图遮罩只要求成为 key window 收键；激活被 WindowServer 拒绝、或者遮罩出现后前台被别的进程拿走时
+/// （实测出现过：遮罩还在、键盘也在，`frontmostApplication` 却是别的 App），WindowServer 只认前台 App
+/// 改的指针，`[NSCursor set]` 不生效。`SetsCursorInBackground` 是 SkyLight 的连接属性，
+/// 接口是私有的，所以运行时用 dlsym 找，找不到就跳过（只是退回到只有前台时才变）。
+fn sets_cursor_in_background() {
+    use std::sync::Once;
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        type DefaultConnection = unsafe extern "C" fn() -> i32;
+        type SetProperty = unsafe extern "C" fn(i32, i32, *const c_void, *const c_void) -> i32;
+        // SAFETY: dlsym 只做符号查找；名字是以 NUL 结尾的字面量。
+        let (connection, set) = unsafe {
+            (
+                libc::dlsym(libc::RTLD_DEFAULT, c"_CGSDefaultConnection".as_ptr()),
+                libc::dlsym(libc::RTLD_DEFAULT, c"CGSSetConnectionProperty".as_ptr()),
+            )
+        };
+        if connection.is_null() || set.is_null() {
+            crate::trace::log("capture: 系统没有 CGSSetConnectionProperty，后台时改不了指针");
+            return;
+        }
+        // SAFETY: 两个符号的签名是 SkyLight 多年未变的 C 接口（int 连接号，CFStringRef 键，CFTypeRef 值）；
+        // NSString / NSNumber(bool) 与 CFString / CFBoolean 免费桥接，调用期间都活着。
+        let error = unsafe {
+            let connection: DefaultConnection = std::mem::transmute(connection);
+            let set: SetProperty = std::mem::transmute(set);
+            let cid = connection();
+            let key = NSString::from_str("SetsCursorInBackground");
+            let yes = NSNumber::new_bool(true);
+            set(cid, cid, Retained::as_ptr(&key).cast(), Retained::as_ptr(&yes).cast())
+        };
+        if error != 0 {
+            crate::trace::log(format!("capture: SetsCursorInBackground 设置失败 {error}"));
+        }
+    });
 }
