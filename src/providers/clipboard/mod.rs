@@ -374,6 +374,10 @@ impl Provider for Clipboard {
                 .map(|(position, score)| (index[position].clone(), score))
                 .collect()
         };
+        if hits.is_empty() && query.is_empty() && kind_filter(filter).is_none() {
+            // 一条记录都没有：说清原因，回车有去处。搜不到、筛选没命中不走这里（那是「没有匹配」）。
+            return vec![empty_state(recording(&crate::config::get()).enabled)];
+        }
         hits.iter()
             .map(|(indexed, score)| {
                 // 空查询按时间浏览，按天分组（设计稿的「今天」）；搜索时按匹配度排序，不再分天。
@@ -398,6 +402,53 @@ impl Provider for Clipboard {
         vec![entry(commands_section(), SUGGESTION_SCORE)]
     }
 }
+
+/// 剪贴板范围里一条记录都没有时的那一行。以前整块面板只有一句「没有结果」：
+/// 用户分不清是自己关了记录、还是确实没复制过，也不知道下一步去哪。
+/// - 记录关着（设置里关了，或扩展被停用）：直说，回车去设置里打开；
+/// - 开着但还没有记录：说明复制后会出现在这里，回车去看设置（忽略的 App、保留时长）。
+fn empty_state(recording: bool) -> Item {
+    let (title, subtitle) = if recording {
+        (
+            tr("还没有记录", "Nothing copied yet"),
+            tr(
+                "复制文字、图片或文件后会出现在这里",
+                "Text, images and files you copy will show up here",
+            ),
+        )
+    } else {
+        (
+            tr("剪贴板历史已关闭", "Clipboard history is off"),
+            tr(
+                "现在复制的内容不会被记录，按回车去设置里打开",
+                "Nothing you copy is being saved. Press Return to turn it on in Settings",
+            ),
+        )
+    };
+    let icon = Icon::Symbol {
+        name: "clipboard-list",
+        tint: Tint::Orange,
+    };
+    Item {
+        id: format!("{PROVIDER_ID}:{EMPTY_STATE}"),
+        title: title.into(),
+        subtitle: subtitle.into(),
+        badge: badge().into(),
+        icon: icon.clone(),
+        action: Action::new(|| Ok(Outcome::OpenSettingsPage(crate::settings::Page::Clipboard))),
+        action_title: tr("打开设置", "Open Settings").into(),
+        detail: Some(Detail {
+            icon,
+            title: title.into(),
+            blocks: vec![Block::Text(subtitle.into())],
+            ..Detail::default()
+        }),
+        ..Item::blank()
+    }
+}
+
+/// 空状态那一行的 id 后半段（不是数字，不会被当成某条记录）。
+const EMPTY_STATE: &str = "empty";
 
 /// 全局搜索能找到「剪贴板历史」入口的词。范围前缀（`cb `）由框架处理，这里是不带空格时的搜索。
 const ENTRY_KEYWORDS: [&str; 4] = ["剪贴板历史", "剪切板", "clipboard history", "cb"];
@@ -1382,7 +1433,8 @@ mod tests {
         let mut last = None;
         let read = watcher::poll(&pb, &mut last, &ClipboardConfig::default(), None);
         provider.inner.handle(read, None).unwrap();
-        assert!(provider.query_scoped("", "全部").is_empty());
+        // 列表里只有「还没有记录」那一行，没有任何一条记录。
+        assert_eq!(ids(&provider.query_scoped("", "全部")), ["clipboard:empty"]);
         let store = Store::open(&dir.0).unwrap();
         assert!(store.load_all(100).unwrap().is_empty());
     }
@@ -1743,13 +1795,40 @@ mod tests {
         assert!(sequence_ids(&index, 9999).is_none());
     }
 
+    fn ids(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|item| item.id.as_str()).collect()
+    }
+
+    #[test]
+    fn an_empty_clipboard_says_why_and_where_to_go() {
+        // 以前 720×520 的面板只有左上角一句「没有结果」：关了记录和没复制过看起来一样，回车也没反应。
+        let off = empty_state(false);
+        assert_eq!(off.title, "剪贴板历史已关闭");
+        let on = empty_state(true);
+        assert_ne!(on.title, off.title, "两种原因要分得开");
+        for item in [&off, &on] {
+            assert!(matches!(
+                item.action.run(),
+                Ok(Outcome::OpenSettingsPage(crate::settings::Page::Clipboard))
+            ));
+            assert!(item.detail.is_some(), "右侧详情区不能空着");
+        }
+        // 有记录但没搜到、筛选没命中：那是「没有匹配」，不能冒出「还没有记录」。
+        let dir = TempDir::new("emptystate");
+        let provider = provider_with(&dir, &["hello"]);
+        assert!(provider.query_scoped("zzz", "全部").is_empty());
+        assert!(provider.query_scoped("", "图片").is_empty());
+        assert_eq!(ids(&provider.query_scoped("", "全部")).len(), 1);
+        assert_ne!(ids(&provider.query_scoped("", "全部")), ["clipboard:empty"]);
+    }
+
     #[test]
     fn clear_empties_store_and_index() {
         // 设置里的「清空全部历史」：面板上必须同时清空，不能等重启。
         let dir = TempDir::new("clearall");
         let provider = provider_with(&dir, &["a", "b"]);
         assert_eq!(provider.inner.clear().unwrap(), 2);
-        assert!(provider.query_scoped("", "全部").is_empty());
+        assert_eq!(ids(&provider.query_scoped("", "全部")), ["clipboard:empty"]);
         assert_eq!(provider.scope().unwrap().placeholder, "搜索 0 条记录");
     }
 

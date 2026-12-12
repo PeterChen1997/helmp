@@ -265,7 +265,7 @@ impl SettingsView {
                     .border_b_1()
                     .border_color(pal.separator)
                     .cursor_pointer()
-                    .when(selected, |el| el.bg(pal.accent.opacity(0.12)))
+                    .when(selected, |el| el.bg(pal.accent.opacity(crate::style::SELECTION_TINT)))
                     .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.selected_ignored_app = Some(id.clone());
                         cx.notify();

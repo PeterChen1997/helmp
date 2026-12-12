@@ -20,6 +20,7 @@ mod matcher;
 mod mcp;
 mod menubar;
 mod models;
+mod motion;
 mod onboarding;
 mod panel;
 mod paths;

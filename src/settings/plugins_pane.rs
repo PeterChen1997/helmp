@@ -985,7 +985,7 @@ impl PluginsPane {
             .px(px(14.))
             .py(px(6.))
             .when(registry.custom, |el| el.cursor_pointer())
-            .when(open.is_some(), |el| el.bg(pal.accent.opacity(0.08)))
+            .when(open.is_some(), |el| el.bg(pal.accent.opacity(crate::style::SELECTION_TINT)))
             .when(registry.custom, |el| {
                 el.on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                     this.toggle_source(&name, window, cx)
@@ -1318,7 +1318,7 @@ impl PluginsPane {
             .px(px(14.))
             .py(px(6.))
             .cursor_pointer()
-            .when(open, |el| el.bg(pal.accent.opacity(0.08)))
+            .when(open, |el| el.bg(pal.accent.opacity(crate::style::SELECTION_TINT)))
             .on_click(cx.listener(move |this, _: &ClickEvent, window, cx| {
                 let next = (this.selected.as_deref() != Some(id.as_str())).then(|| id.clone());
                 this.select(next, window, cx);

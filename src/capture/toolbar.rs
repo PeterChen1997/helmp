@@ -34,7 +34,7 @@ fn record_widths() -> (f32, f32, f32) {
         (96., 82., 96.)
     }
 }
-const RED: u32 = 0xFF3B30;
+use crate::style::RECORDING_RED as RED;
 
 pub const SAVE: ActionButton = (Act::Save, "download", "保存", "Save", "⌘S");
 pub const RECOGNIZE: ActionButton = (

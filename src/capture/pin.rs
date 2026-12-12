@@ -57,6 +57,8 @@ pub struct Pin {
     /// 百分比提示：每缩放一次加一，提示只在最后一次缩放后的 [`ZOOM_LABEL_FOR`] 内显示。
     zoom_flash: u64,
     zoom_label: bool,
+    /// 百分比提示正在淡出（[`crate::motion::FAST`]），淡完才真的拿掉。
+    zoom_label_fading: bool,
 }
 
 /// 钉图的工具栏按钮（遮罩工具栏去掉「钉图」；关闭由 [`button_row`] 放在最左）。
@@ -179,6 +181,7 @@ impl Pin {
             animating: false,
             zoom_flash: 0,
             zoom_label: false,
+            zoom_label_fading: false,
         }
     }
 
@@ -225,7 +228,7 @@ impl Pin {
                 frame.y + frame.h - f64::from(anchor.y),
             );
         }
-        self.smooth = smooth;
+        self.smooth = smooth && crate::motion::enabled();
         if !self.animating
             && (self.target - self.zoom).abs() > f64::EPSILON
             && let Some(handle) = native::FrameHandle::of(window)
@@ -236,13 +239,28 @@ impl Pin {
         // 到了上下限也提示一下当前百分比：用户知道不是没反应，而是到头了。
         self.zoom_flash += 1;
         self.zoom_label = true;
+        self.zoom_label_fading = false;
         cx.notify();
         let flash = self.zoom_flash;
         cx.spawn(async move |pin, cx: &mut AsyncApp| {
             cx.background_executor().timer(ZOOM_LABEL_FOR).await;
+            // 先淡出再拿掉（减少动态效果时直接拿掉）；这期间又缩放了一次，就由那一次接管。
+            if crate::motion::enabled() {
+                let fading = pin.update(cx, |pin, cx| {
+                    if pin.zoom_flash == flash {
+                        pin.zoom_label_fading = true;
+                        cx.notify();
+                    }
+                });
+                if fading.is_err() {
+                    return;
+                }
+                cx.background_executor().timer(crate::motion::FAST).await;
+            }
             let _ = pin.update(cx, |pin, cx| {
                 if pin.zoom_flash == flash {
                     pin.zoom_label = false;
+                    pin.zoom_label_fading = false;
                     cx.notify();
                 }
             });
@@ -376,6 +394,15 @@ impl Render for Pin {
             root = root.child(div().absolute().right(px(6.)).bottom(px(6.)).child(toolbar));
         }
         if self.zoom_label {
+            let label = div()
+                .px(px(10.))
+                .py(px(4.))
+                .rounded(px(8.))
+                .bg(black().opacity(crate::style::SCRIM_HINT))
+                .text_color(white())
+                .text_size(px(13.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(zoom_label(self.target));
             root = root.child(
                 div()
                     .absolute()
@@ -383,17 +410,17 @@ impl Render for Pin {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        div()
-                            .px(px(10.))
-                            .py(px(4.))
-                            .rounded(px(8.))
-                            .bg(black().opacity(0.72))
-                            .text_color(white())
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(zoom_label(self.target)),
-                    ),
+                    .child(if self.zoom_label_fading {
+                        label
+                            .with_animation(
+                                ElementId::NamedInteger("zoom-label-out".into(), self.zoom_flash),
+                                Animation::new(crate::motion::FAST),
+                                |label, t| label.opacity(1. - t),
+                            )
+                            .into_any_element()
+                    } else {
+                        label.into_any_element()
+                    }),
             );
         }
         root

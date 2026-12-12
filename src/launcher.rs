@@ -54,9 +54,19 @@ const NO_RESULTS_HEIGHT: f32 = 44.;
 const COMPACT_FADE: f32 = 36.;
 /// ⌘K 菜单在根搜索里离面板下沿的距离（没有底栏）。
 const COMPACT_MENU_BOTTOM: f32 = 10.;
-/// 根搜索改高度的动画时长与步长（系统开了「减少动态效果」时直接跳）。
-const RESIZE_DURATION: Duration = Duration::from_millis(120);
-const RESIZE_FRAME: Duration = Duration::from_millis(8);
+/// 结果行、选中底板的圆角：面板圆角 26、列表离面板边 8，行用 14 才不显得比外角「方」
+/// （严格同心是 18，但 40 高的行会变成胶囊）。⌘K 菜单 16、菜单里的行 10。
+const ROW_RADIUS: f32 = 14.;
+const MENU_RADIUS: f32 = 16.;
+const MENU_ROW_RADIUS: f32 = 10.;
+/// 进出范围后内容淡入前等的那一小段，占整段（`motion::BASE`）的比例：180 ms 里先等 40 ms。
+const CONTENT_FADE_DELAY: f32 = 0.22;
+/// 范围标签展开动画的宽度上限（标签本身按文字定宽，远小于它）。
+const SCOPE_LABEL_MAX: f32 = 240.;
+/// 结果列表左右的内边距：选中底板按它对齐。
+const LIST_PAD_X: f32 = 8.;
+/// 范围里（非精简形态）列表上下的内边距。
+const LIST_PAD_Y: f32 = 4.;
 const SIDE_WIDTH: Pixels = px(310.);
 const FORM_SIDE_PADDING: Pixels = px(20.);
 
@@ -124,6 +134,8 @@ enum Escape {
     DismissResult,
     /// 退出范围，回到主搜索。
     ExitScope,
+    /// 关掉 Tab 调出的扩展列表，回到原来的输入。
+    CloseExtensions,
     /// 收起面板。
     Hide,
 }
@@ -132,20 +144,167 @@ enum Escape {
 /// - 在剪贴板范围里：直接收起面板，不退回主搜索。剪贴板是「唤起 → 挑一条 → 走」的工具，
 ///   用户明确要求 Esc 直接关闭；输入了筛选词也一样直接收起，不先清空输入。
 /// - 其他范围：退回主搜索（插件命令的表单靠它「返回」）。
+/// - 主搜索里按 Tab 调出了扩展列表（`browsing`）：先关掉列表，回到原来的输入，再按才收起。
 /// - 主搜索：收起面板。
-fn on_escape(showing_result: bool, scope: Option<&str>) -> Escape {
+fn on_escape(showing_result: bool, scope: Option<&str>, browsing: bool) -> Escape {
     match scope {
         _ if showing_result => Escape::DismissResult,
         Some(CLIPBOARD_SCOPE) => Escape::Hide,
         Some(_) => Escape::ExitScope,
+        None if browsing => Escape::CloseExtensions,
         None => Escape::Hide,
     }
 }
 
+/// 这批结果是不是一张「新列表」：进入范围、切换筛选（`flagged`），或者输入变了。
+///
+/// 输入变了以后，上一批的第一条往往还在新结果里、只是不再排第一（打 `pr` 时第一条是 Processes，
+/// 再打一个 `e` 第一条成了「预览」）。按 id 留在原来那条上的话，回车执行的就不是眼前的第一条。
+/// 所以只有同一个输入的后台刷新才保持选中项。
+fn is_new_list(flagged: bool, shown_query: &str, query: &str) -> bool {
+    flagged || shown_query != query
+}
+
+/// 同一个输入的后台刷新：已经显示出来的小节保持原来的先后，新出现的小节排到最后。
+///
+/// 文件搜索要等 Spotlight（首次查询 1–3 秒），结果晚到时引擎按分数把「文件」排到中间，
+/// 下面的行整体下移——用户已经在看、甚至已经按过 ↓ 了。晚到的排在末尾，眼前的行就不动。
+/// 小节内部仍按引擎给的顺序。
+fn keep_section_order(shown: &[Item], mut fresh: Vec<Item>) -> Vec<Item> {
+    let mut order: Vec<String> = Vec::new();
+    for badge in shown.iter().chain(&fresh).map(|item| &item.badge) {
+        if !order.contains(badge) {
+            order.push(badge.clone());
+        }
+    }
+    // 稳定排序：只调整小节之间的先后。
+    fresh.sort_by_key(|item| order.iter().position(|badge| badge == &item.badge));
+    fresh
+}
+
+/// 表单里原地执行的请求编号：结果回来时不是当前这一次就作废。
+///
+/// 输入即译时旧请求可能晚到。不光是「又发了一次新请求」要作废旧的——原文一改（防抖还没到点、
+/// 新请求还没发）旧请求就已经对不上了，这时候回来的译文不能显示在新原文旁边。
+#[derive(Default)]
+struct FormRuns(u64);
+
+impl FormRuns {
+    /// 开始一次新的执行，返回它的编号。
+    fn start(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    /// 表单内容变了：在途的请求全部作废。
+    fn supersede(&mut self) {
+        self.0 += 1;
+    }
+
+    fn is_current(&self, run: u64) -> bool {
+        self.0 == run
+    }
+}
+
+/// 面板改尺寸时怎么过渡。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Resize {
+    /// 一帧到位：唤起、收起。面板出现的那一下必须是最终尺寸，不能先出来再变形。
+    Jump,
+    /// 根搜索里结果多了少了：只变高度。
+    Height,
+    /// 进出范围：宽高一起变，顶边和水平中心不动。
+    Morph,
+}
+
+/// `settled`：面板这次唤起后已经画过一帧（见 `Launcher::settled`）。带着范围唤起、为展示结果重新弹出时
+/// 还没画过，直接到位。
+fn resize_transition(visible: bool, settled: bool, was_compact: bool, compact: bool) -> Resize {
+    match (visible, was_compact == compact) {
+        (false, _) => Resize::Jump,
+        (true, true) if compact => Resize::Height,
+        (true, false) if settled => Resize::Morph,
+        (true, _) => Resize::Jump,
+    }
+}
+
+/// 根搜索选中行右侧的提示要不要带上动作名。短的（打开、粘贴、Open）带上，告诉用户回车做什么；
+/// 长的（「在浏览器中打开」）只留键帽，否则会把副标题挤成半截，选中的那行反而比别的行信息少。
+fn hint_shows_title(title: &str) -> bool {
+    let cells: usize = title.chars().map(|ch| if ch.is_ascii() { 1 } else { 2 }).sum();
+    cells <= 10
+}
+
+/// Tab 调出的扩展列表：每个带范围的扩展一行，回车或再按 Tab 进入；`query` 不为空时带着它进去。
+fn extension_items(engine: &Engine, query: &str) -> Vec<Item> {
+    let query = query.trim();
+    engine
+        .scopes()
+        .into_iter()
+        .map(|scope| {
+            let meta = crate::settings::extension_meta(&scope.id);
+            let subtitle = scope
+                .prefixes
+                .first()
+                .map(|prefix| {
+                    trf!(
+                        "输入 {} 加空格直接进入",
+                        "Type {} and a space to jump in",
+                        prefix.trim()
+                    )
+                })
+                .unwrap_or_default();
+            let (id, text) = (scope.id.clone(), query.to_string());
+            Item {
+                id: format!("{}:{EXTENSION_ENTRY}", scope.id),
+                title: scope.label.clone(),
+                subtitle,
+                badge: tr("扩展", "Extensions").into(),
+                action: if text.is_empty() {
+                    Action::enter_scope(id)
+                } else {
+                    Action::new(move || Ok(Outcome::EnterScopeWith(id.clone(), text.clone())))
+                },
+                action_title: tr("进入", "Open").into(),
+                icon: ItemIcon::Symbol {
+                    name: meta.icon,
+                    tint: scope.tint,
+                },
+                ..Item::blank()
+            }
+        })
+        .collect()
+}
+
+/// 扩展列表里结果 id 的后半段（前半段是范围 id，Tab 靠它找到范围，见 `tab_scope`）。
+const EXTENSION_ENTRY: &str = "extension";
+
+/// 底板（`plate_top` 起、高 `plate_height`）是不是盖住了这一行的大半。滑动途中它压着新旧两行，
+/// 各占一部分：过半的那一行文字用选中色，任何时刻最多一行。
+fn plate_covers(plate_top: f32, plate_height: f32, row_top: f32, row_height: f32) -> bool {
+    let overlap = (plate_top + plate_height).min(row_top + row_height) - plate_top.max(row_top);
+    row_height > 0. && overlap > row_height / 2.
+}
+
+/// 列表的结构指纹：行和小节标题的排布只取决于这些。和上一帧一样时，上一帧量出来的行位置
+/// 还能用，选中底板就按它定位；不一样就先让选中行自己画底色，下一帧再接手。
+fn list_layout_key(compact: bool, items: &[Item]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    compact.hash(&mut hasher);
+    for item in items {
+        item.id.hash(&mut hasher);
+        item.badge.hash(&mut hasher);
+        item.subtitle.is_empty().hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
 /// 结果刷新后选中哪一项。
-/// - 列表刚换了一批（`fresh`：进入范围、切换筛选）：第一条不是置顶的结果。剪贴板进来默认选中
+/// - 列表刚换了一批（`fresh`：进入范围、切换筛选、改了输入）：第一条不是置顶的结果。剪贴板进来默认选中
 ///   最近一条，而不是排在最前的置顶记录——唤起剪贴板多半是要贴刚复制的东西；置顶的仍列在原处。
-/// - 否则（后台刷新、改了输入）：尽量保持选中原来那一项（`previous`），找不到时同样跳过置顶的。
+/// - 否则（同一个输入的后台刷新）：尽量保持选中原来那一项（`previous`），找不到时同样跳过置顶的。
+///   输入变了也算换了一批（见 [`is_new_list`]）。
 fn selection_after_refresh(items: &[Item], previous: Option<&str>, fresh: bool) -> usize {
     let first_regular = items
         .iter()
@@ -369,8 +528,8 @@ pub struct Launcher {
     auto_task: Option<Task<()>>,
     /// 自动执行已排队、还没开始：详情区显示加载占位。
     auto_pending: bool,
-    /// 每次在表单里原地执行加一；结果回来时不是最新一次就丢弃（输入即译时旧请求可能晚到）。
-    form_run: u64,
+    /// 表单里原地执行的请求编号（见 [`FormRuns`]）。
+    form_run: FormRuns,
     /// 范围内 ↑ 调出的历史：(历史输入，最近的在前；当前下标)。
     recall: Option<(Vec<String>, usize)>,
     /// 主结果文字的只读文本框（可选中复制），按文字缓存。
@@ -380,8 +539,29 @@ pub struct Launcher {
     /// 面板当前要的高度（pt）和那时是不是根搜索的精简形态（见 `sync_panel_size`）。
     panel_height: f32,
     panel_compact: bool,
-    /// 正在进行的改高度动画；换目标时丢掉旧的（Task 被丢弃即取消）。
+    /// 正在进行的改尺寸动画；换目标时丢掉旧的（Task 被丢弃即取消），新的从当前尺寸接着走。
     resize_task: Option<Task<()>>,
+    /// 这次唤起后已经画过一帧：之后进出范围才做变形动画（见 [`resize_transition`]）。
+    settled: bool,
+    /// 主搜索里按 Tab 调出了扩展列表（空输入、或没有结果时）。改输入、进范围、收起面板都会关掉。
+    browse_extensions: bool,
+    /// 鼠标在列表上动过：之后才显示悬停底色。只按键盘时鼠标恰好停着的那一行不该亮，
+    /// 否则屏幕上同时有选中、悬停两块底色。
+    pointer_active: bool,
+    /// 上一帧列表的结构指纹（见 [`list_layout_key`]）。
+    list_key: Option<u64>,
+    /// 选中底板此刻的位置（列表内容里的纵坐标）和速度；`None` = 还没有底板，下次出现直接落在选中行上。
+    plate: Option<SpringState>,
+    /// 底板还在路上：上一次步进的时刻。
+    plate_tick: Option<Instant>,
+    /// 刚进入 / 退出范围、新内容还没回来：先不画旧列表，回来后淡入。
+    entering: bool,
+    /// 每次范围里的内容换了一批加一：淡入动画按它重新开始。
+    content_generation: u64,
+    /// 这一批内容要不要淡入：进出范围换来的才淡入；唤起时就在的内容直接显示。
+    content_fade: bool,
+    /// 当前范围是面板开着的时候进来的：范围标签才做展开动画；带着范围唤起时标签直接在那。
+    scope_entered_live: bool,
     /// 这次唤起后有没有记过 `panel_expand`（每次唤起只记第一次出现结果）。
     expand_reported: bool,
     _refresh: Task<()>,
@@ -463,6 +643,22 @@ impl Launcher {
             }),
         ];
 
+        // 文件搜索（Spotlight）搜完就重查一次，把晚到的结果补上，不等下面每秒一次的刷新。
+        let files_done = crate::providers::files::search_finished();
+        cx.spawn(async move |this, cx: &mut AsyncApp| {
+            while files_done.recv().await.is_ok() {
+                let alive = this.update(cx, |this, cx| {
+                    if this.visible && !this.running {
+                        this.refresh(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
         let refresh = cx.spawn(async move |this, cx: &mut AsyncApp| {
             loop {
                 cx.background_executor().timer(REFRESH_INTERVAL).await;
@@ -518,7 +714,7 @@ impl Launcher {
             greeting: None,
             auto_task: None,
             auto_pending: false,
-            form_run: 0,
+            form_run: FormRuns::default(),
             recall: None,
             result_text: None,
             items_query: String::new(),
@@ -526,6 +722,16 @@ impl Launcher {
             panel_height: 0.,
             panel_compact: true,
             resize_task: None,
+            settled: false,
+            browse_extensions: false,
+            pointer_active: false,
+            list_key: None,
+            plate: None,
+            plate_tick: None,
+            entering: false,
+            content_generation: 0,
+            content_fade: false,
+            scope_entered_live: false,
             expand_reported: false,
             _refresh: refresh,
             _subscriptions: subscriptions,
@@ -708,6 +914,12 @@ impl Launcher {
         }
         self.sync_language(window, cx);
         self.sync_placeholder(window, cx);
+        // 唤起的那一下直接是最终尺寸；鼠标恰好停着的那一行也不亮（动了才算）。
+        self.settled = false;
+        self.pointer_active = false;
+        self.entering = false;
+        self.content_fade = false;
+        self.scope_entered_live = false;
         self.sync_panel_size(window, cx);
         crate::panel::show(window, cx);
         self.input.read(cx).focus_handle(cx).focus(window, cx);
@@ -753,6 +965,9 @@ impl Launcher {
         agents::mark_read_batch(self.viewed_completions.finish());
         self.expanded_agent_info = None;
         self.actions_open = false;
+        self.browse_extensions = false;
+        self.entering = false;
+        self.settled = false;
         self.form_menu_generation += 1;
         self.hidden_at = Some(Instant::now());
         crate::panel::hide(window);
@@ -829,6 +1044,8 @@ impl Launcher {
         self.result = None;
         self.form = None;
         self.actions_open = false;
+        self.browse_extensions = false;
+        self.entering = false;
         self.recall = None;
         self.cancel_auto_run();
         self.sync_placeholder(window, cx);
@@ -851,6 +1068,7 @@ impl Launcher {
         self.query = value;
         self.result = None;
         self.actions_open = false;
+        self.browse_extensions = false;
         self.selected = 0;
         self.refresh(cx);
     }
@@ -867,6 +1085,11 @@ impl Launcher {
         self.result = None;
         self.form = None;
         self.actions_open = false;
+        self.browse_extensions = false;
+        // 眼前还是进来之前的列表：范围里的结果回来前先不画它（见 `entering`）。
+        // 带着范围唤起时面板还没出现，没有「眼前的旧列表」，内容直接出现、不淡入。
+        self.entering = self.visible && self.settled;
+        self.scope_entered_live = self.entering;
         self.selected = 0;
         self.fresh_list = true;
         self.recall = None;
@@ -884,6 +1107,7 @@ impl Launcher {
         self.scope = None;
         self.result = None;
         self.form = None;
+        self.entering = self.visible && self.settled;
         self.selected = 0;
         self.recall = None;
         self.cancel_auto_run();
@@ -967,11 +1191,15 @@ impl Launcher {
             .map(|active| (active.scope.id.clone(), active.filter_name().to_string()));
         let window_handle = self.window_handle;
         let items_query = query.clone();
+        let browse = self.browse_extensions;
+        let root = scope.is_none();
         cx.spawn(async move |this, cx: &mut AsyncApp| {
             let items = cx
                 .background_spawn(async move {
                     match scope {
                         Some((scope, filter)) => engine.query_scoped(&scope, &query, &filter),
+                        // 按 Tab 调出的扩展列表（空输入，或这个输入没有结果）。
+                        None if browse => extension_items(&engine, &query),
                         // 根搜索空输入只有一行搜索栏：不再出首页推荐（CARM-862）。
                         None if query.trim().is_empty() => Vec::new(),
                         None => engine.query(&query),
@@ -981,6 +1209,11 @@ impl Launcher {
             let _ = window_handle.update(cx, |_, window, cx| this.update(cx, |this, cx| {
                 if this.revision != revision {
                     return;
+                }
+                // 这次进出范围的结果到了：不管下面用不用，列表都不再空着等。
+                if std::mem::take(&mut this.entering) {
+                    this.content_generation += 1;
+                    this.content_fade = true;
                 }
                 if this.result.as_ref().is_some_and(|result| result.pinned) {
                     // 正在展示列表外的结果（见 `ResultView::pinned`），不替换列表。
@@ -992,17 +1225,30 @@ impl Launcher {
                     items.len(),
                     items.first().map(|item| item.title.as_str())
                 ));
-                // 后台刷新时尽量保持选中同一个结果；刚进入范围时选默认项（剪贴板跳过置顶的）。
+                // 同一个输入的后台刷新尽量保持选中同一个结果；换了一批（进入范围、切换筛选、改了输入）
+                // 就选默认项（剪贴板跳过置顶的），并回到列表顶部。
                 let selected_id = this.items.get(this.selected).map(|item| item.id.clone());
-                let fresh = std::mem::take(&mut this.fresh_list);
+                let fresh = is_new_list(
+                    std::mem::take(&mut this.fresh_list),
+                    &this.items_query,
+                    &items_query,
+                );
                 if this.visible && this.scope.is_none() && !items.is_empty() && !this.expand_reported {
                     this.expand_reported = true;
                     crate::telemetry::panel_expanded(items.len());
                 }
-                this.items = items;
+                // 根搜索里同一个输入的刷新：晚到的小节（文件）排到末尾，眼前的行不动。
+                this.items = if root && !fresh {
+                    keep_section_order(&this.items, items)
+                } else {
+                    items
+                };
                 this.items_query = items_query;
                 this.selected =
                     selection_after_refresh(&this.items, selected_id.as_deref(), fresh);
+                if fresh {
+                    this.scroll.set_offset(point(px(0.), px(0.)));
+                }
                 // 结果一到就建表单状态（不等下一帧渲染）：输入即译的防抖从这里开始计时。
                 this.sync_form(window, cx);
                 cx.notify();
@@ -1018,6 +1264,7 @@ impl Launcher {
         let last = self.items.len() - 1;
         self.selected = self.selected.saturating_add_signed(delta).min(last);
         self.actions_open = false;
+        self.pointer_active = false;
         if let Some(&child) = self.row_children.get(self.selected) {
             self.scroll.scroll_to_item(child);
         }
@@ -1043,7 +1290,7 @@ impl Launcher {
         }
         let menu_rows = self.actions_open.then(|| self.menu_actions().len());
         compact_height(
-            self.query.trim().is_empty(),
+            self.query.trim().is_empty() && !self.browse_extensions,
             self.items_query == self.query,
             section_count(&self.items),
             self.items.len(),
@@ -1052,14 +1299,18 @@ impl Launcher {
         )
     }
 
-    /// 根搜索只动画高度，进出功能页时一起改宽高。改 frame 要在窗口 update 之外做。
+    /// 根搜索里只动画高度；进出范围时宽高一起变（见 [`resize_transition`]）。改 frame 要在窗口 update 之外做。
     fn sync_panel_size(&mut self, window: &Window, cx: &mut Context<Self>) {
         let height = self.wanted_height();
         let compact = self.compact() || !self.visible;
         if height == self.panel_height && compact == self.panel_compact {
             return;
         }
-        let animate = self.visible && compact && self.panel_compact && !crate::panel::reduce_motion();
+        let duration = match resize_transition(self.visible, self.settled, self.panel_compact, compact) {
+            Resize::Jump => Duration::ZERO,
+            Resize::Height => crate::motion::FAST,
+            Resize::Morph => crate::motion::BASE,
+        };
         if !(SEARCH_BAR_HEIGHT..=PANEL_MAX_HEIGHT).contains(&height) {
             crate::telemetry::panel_resize_failed(&format!("目标高度越界：{height}"));
             return;
@@ -1072,20 +1323,19 @@ impl Launcher {
         self.panel_height = height;
         let width = if compact { COMPACT_WIDTH } else { PANEL_WIDTH };
         let target = objc2_foundation::NSSize::new(f64::from(width), f64::from(height));
+        let animated = crate::motion::enabled();
         self.resize_task = Some(cx.spawn(async move |_, cx: &mut AsyncApp| {
-            if animate {
-                let from = ns_window.frame().size.height;
-                let start = Instant::now();
-                loop {
-                    let t = start.elapsed().as_secs_f64() / RESIZE_DURATION.as_secs_f64();
-                    if t >= 1.0 {
-                        break;
-                    }
-                    let height = from + (target.height - from) * crate::panel::ease_out(t);
-                    let size = objc2_foundation::NSSize::new(target.width, height.round());
-                    crate::panel::set_size(&ns_window, size);
-                    cx.background_executor().timer(RESIZE_FRAME).await;
-                }
+            // 从此刻的实际尺寸出发：上一段动画没走完就换了目标（进范围途中按 Esc）时原路折返，不先跳到终点。
+            let from = ns_window.frame().size;
+            let start = Instant::now();
+            while let Some(eased) = crate::motion::progress(start.elapsed(), duration, animated) {
+                let lerp = |a: f64, b: f64| (a + (b - a) * eased).round();
+                let size = objc2_foundation::NSSize::new(
+                    lerp(from.width, target.width),
+                    lerp(from.height, target.height),
+                );
+                crate::panel::set_size(&ns_window, size);
+                cx.background_executor().timer(crate::motion::FRAME).await;
             }
             let actual = crate::panel::set_size(&ns_window, target);
             crate::trace::log(format!(
@@ -1269,6 +1519,7 @@ impl Launcher {
             return;
         };
         let item_id = item.id.clone();
+        let has_text = form.has_text(cx);
         if self
             .result
             .as_ref()
@@ -1276,7 +1527,10 @@ impl Launcher {
         {
             self.result = None;
         }
-        if !form.has_text(cx) {
+        // 表单内容变了：还在路上的那次请求是按旧内容发的，回来也不能显示（见 `FormRuns`）。
+        self.form_run.supersede();
+        self.running = false;
+        if !has_text {
             return;
         }
         crate::trace::log(format!("auto-run scheduled {item_id}"));
@@ -1439,10 +1693,7 @@ impl Launcher {
             self.hide(window, cx);
             was_visible.then(Instant::now)
         };
-        if in_form {
-            self.form_run += 1;
-        }
-        let form_run = self.form_run;
+        let form_run = if in_form { self.form_run.start() } else { 0 };
         // 结果要展示在列表之外的项上（全局快捷键、菜单栏直接执行）。
         let foreign = !self.items.iter().any(|listed| listed.id == item.id);
 
@@ -1453,7 +1704,7 @@ impl Launcher {
                 .await;
             let _ = window_handle.update(cx, |_, window, cx| {
                 let _ = this.update(cx, |this, cx| {
-                    if in_form && form_run != this.form_run {
+                    if in_form && !this.form_run.is_current(form_run) {
                         // 输入即译：这是被后来的输入取代的旧请求，结果作废。
                         return;
                     }
@@ -1743,10 +1994,25 @@ impl Launcher {
                             .is_some_and(|item| item.opens_scope.is_some())) =>
             {
                 let Some(scope) = self.tab_scope() else {
+                    // 没有可进的扩展（空输入，或这个输入没有结果）：列出全部扩展，再按 Tab / 回车进入。
+                    // 搜索栏右边的「Tab 扩展」和「没有结果 · 按 Tab…」说的就是这一下。
+                    if self.scope.is_none() && self.items.is_empty() && !self.browse_extensions {
+                        self.browse_extensions = true;
+                        self.fresh_list = true;
+                        crate::telemetry::extensions_browsed(self.query.trim().is_empty());
+                        self.refresh(cx);
+                        cx.stop_propagation();
+                    }
                     return;
                 };
+                // 从扩展列表进去：把已经打的字带进范围。
+                let rest = if self.browse_extensions {
+                    self.query.trim().to_string()
+                } else {
+                    String::new()
+                };
                 self.engine.will_enter(&scope.id, false);
-                self.enter_scope(scope, String::new(), window, cx);
+                self.enter_scope(scope, rest, window, cx);
             }
             "tab" if !mods.modified() && !form_focused => {
                 let Some(active) = self
@@ -1761,7 +2027,11 @@ impl Launcher {
                 self.fresh_list = true;
                 self.refresh(cx);
             }
-            "escape" if !mods.modified() => match on_escape(self.result.is_some(), self.scope_id()) {
+            "escape" if !mods.modified() => match on_escape(
+                self.result.is_some(),
+                self.scope_id(),
+                self.browse_extensions,
+            ) {
                 Escape::DismissResult => {
                     if self.result.take().is_some_and(|result| result.pinned) {
                         // 列表里只剩那一项，回到当前查询的正常结果。
@@ -1770,6 +2040,11 @@ impl Launcher {
                     cx.notify();
                 }
                 Escape::ExitScope => self.exit_scope(window, cx),
+                Escape::CloseExtensions => {
+                    self.browse_extensions = false;
+                    self.selected = 0;
+                    self.refresh(cx);
+                }
                 Escape::Hide => {
                     if self.scope.is_some() {
                         // 在剪贴板里按 Esc 收起：这次用剪贴板的事结束了，下次唤起从主搜索开始，
@@ -2321,14 +2596,20 @@ fn detail_card(label: &str, pal: &Palette, compact: bool) -> Div {
 }
 
 impl Launcher {
+    /// `plate`：选中底色由列表里那块共用的底板画（见 `render_list`），这一行自己不画。
+    /// `lit`：底板此刻盖着这一行（没有底板时就是选中行），文字用选中色。
     fn render_row(
         &self,
         ix: usize,
         item: &Item,
+        plate: bool,
+        lit: bool,
         pal: &Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let on = ix == self.selected;
+        let selected = ix == self.selected;
+        // ⌘K 菜单开着时主色让给菜单里选中的那一项：这一行退成浅底、普通文字色，屏幕上只有一块主色。
+        let on = lit && !self.actions_open;
         let compact = self.compact();
         let mut accessories = div()
             .flex()
@@ -2338,9 +2619,11 @@ impl Launcher {
             .ml_auto()
             .pl(px(8.));
         // 根搜索没有底栏：选中行右侧直接写回车做什么、有操作时带 ⌘K。
-        let hints = compact && on;
+        let hints = compact && selected;
         if hints {
-            accessories = accessories.text_size(px(12.)).text_color(pal.selection_muted);
+            accessories = accessories
+                .text_size(px(12.))
+                .text_color(if on { pal.selection_muted } else { pal.muted });
             if self.running {
                 accessories = accessories.child(tr("正在运行…", "Running…"));
             } else {
@@ -2349,10 +2632,17 @@ impl Launcher {
                 } else {
                     item.action_title.clone()
                 };
-                accessories = accessories
-                    .child(div().flex().items_center().gap(px(4.)).child(primary).child(kbd("↵", pal, true)));
+                // 动作名太长会把副标题挤成半截：只留键帽（见 `hint_shows_title`）。
+                accessories = accessories.child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(4.))
+                        .when(hint_shows_title(&primary), |hint| hint.child(primary))
+                        .child(kbd("↵", pal, on)),
+                );
                 if !item.actions.is_empty() {
-                    accessories = accessories.child(kbd("⌘K", pal, true));
+                    accessories = accessories.child(kbd("⌘K", pal, on));
                 }
             }
         }
@@ -2388,10 +2678,15 @@ impl Launcher {
             // 行高和结果少时不一样，副标题也贴着下沿。
             .flex_none()
             .px(px(10.))
-            .rounded(px(10.))
-            .when(on, |row| row.bg(pal.selection).text_color(pal.selection_fg))
-            .when(!on, |row| {
-                row.text_color(pal.fg).hover(|row| row.bg(pal.key_bg))
+            .rounded(px(ROW_RADIUS))
+            .text_color(if on { pal.selection_fg } else { pal.fg })
+            // 底板还没接手的那一帧（列表刚换了一批）由这一行自己画，颜色和底板一样。
+            .when(selected && !plate, |row| {
+                row.bg(if on { pal.selection } else { pal.key_bg })
+            })
+            // 鼠标动过才显示悬停：只按键盘时，鼠标恰好停着的那一行不亮。
+            .when(!selected && self.pointer_active, |row| {
+                row.hover(|row| row.bg(pal.key_bg))
             })
             .when(
                 self.scope_id() == Some(agents::SCOPE_ID)
@@ -2500,8 +2795,16 @@ impl Launcher {
             .into_any_element()
     }
 
-    fn render_list(&mut self, pal: &Palette, cx: &mut Context<Self>) -> AnyElement {
+    fn render_list(&mut self, pal: &Palette, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let compact = self.compact();
+        if self.entering || self.items.is_empty() {
+            self.list_key = None;
+            self.plate = None;
+        }
+        if self.entering {
+            // 刚进入 / 退出范围：眼前还是上一处的列表，新内容回来前先空着（随后淡入）。
+            return div().flex_1().into_any_element();
+        }
         if compact && self.items.is_empty() {
             // 根搜索：空输入、或刚打字结果还没回来时下面什么都不显示；查完确实没有才提示一行。
             if self.query.trim().is_empty() || self.items_query != self.query {
@@ -2522,19 +2825,84 @@ impl Launcher {
                 .into_any_element();
         }
         if self.items.is_empty() {
-            let text = if self.query.trim().is_empty() && self.scope.is_none() {
-                tr("输入以搜索", "Type to search")
+            // 范围里的空状态：说清是「这里本来就没东西」还是「这个词没搜到」。
+            // 需要用户去做点什么的（没配模型、功能被关了）由扩展自己给一条带回车动作的结果。
+            let query = self.query.trim();
+            let text = if query.is_empty() && self.scope.is_none() {
+                tr("输入以搜索", "Type to search").to_string()
+            } else if query.is_empty() {
+                tr("这里还没有内容", "Nothing here yet").to_string()
             } else {
-                tr("没有结果", "No results")
+                trf!("没有匹配「{}」的结果", "No results for “{}”", query)
             };
             return div()
+                .flex()
                 .flex_1()
+                .items_center()
+                .justify_center()
                 .p(px(20.))
                 .text_color(pal.muted)
-                .child(text)
+                .child(div().max_w_full().truncate().child(text))
                 .into_any_element();
         }
-        let mut children: Vec<AnyElement> = Vec::new();
+        // 选中底板：整个列表只有一块，跟着选中项走。行的位置用上一帧量出来的（列表结构没变才作数）。
+        let key = list_layout_key(compact, &self.items);
+        let measured = self.list_key.replace(key) == Some(key);
+        let plate_bounds = measured
+            .then(|| {
+                let child = *self.row_children.get(self.selected)?;
+                let row = self.scroll.bounds_for_item(child)?;
+                (row.size.height > px(0.)).then(|| (row.origin.y - self.scroll.bounds().origin.y, row.size.height))
+            })
+            .flatten();
+        // 底板此刻的位置：朝选中行走一步（见 `motion::step_selection`）。结构刚变的那一帧没有底板，
+        // 选中行自己画底色；排完版后再画一帧，底板直接落在选中行上接手。
+        let plate_at = match plate_bounds {
+            Some((top, height)) => {
+                let dt = self.plate_tick.take().map_or(0., |tick| tick.elapsed().as_secs_f32());
+                let (spring, settled) = crate::motion::step_selection(
+                    self.plate,
+                    f32::from(top),
+                    dt,
+                    crate::motion::enabled(),
+                );
+                self.plate = Some(spring);
+                if !settled {
+                    self.plate_tick = Some(Instant::now());
+                    window.request_animation_frame();
+                }
+                Some((px(spring.position), height))
+            }
+            None => {
+                self.plate = None;
+                self.plate_tick = None;
+                if !measured {
+                    cx.on_next_frame(window, |_, _, cx| cx.notify());
+                }
+                None
+            }
+        };
+        let plate = match plate_at {
+            Some((top, height)) => div()
+                .absolute()
+                .left(px(LIST_PAD_X))
+                .right(px(LIST_PAD_X))
+                .top(top)
+                .h(height)
+                .rounded(px(ROW_RADIUS))
+                .bg(if self.actions_open { pal.key_bg } else { pal.selection })
+                .into_any_element(),
+            // 占位：保持「第 0 个子元素是底板」，行的下标不随底板有无变化。
+            None => div()
+                .absolute()
+                .left(px(LIST_PAD_X))
+                .top(px(LIST_PAD_Y))
+                .size_0()
+                .into_any_element(),
+        };
+        let list_top = self.scroll.bounds().origin.y;
+        let has_plate = plate_at.is_some();
+        let mut children: Vec<AnyElement> = vec![plate];
         let mut row_children = vec![0; self.items.len()];
         let mut last_badge: Option<&str> = None;
         let items: Vec<(usize, Item)> = self.items.iter().cloned().enumerate().collect();
@@ -2592,8 +2960,22 @@ impl Launcher {
                 );
             }
             last_badge = Some(item.badge.as_str());
-            row_children[*ix] = children.len();
-            children.push(self.render_row(*ix, item, pal, cx));
+            let child = children.len();
+            row_children[*ix] = child;
+            // 文字跟着底板走：底板盖住大半的那一行用选中的文字色。要是按「选中项」立刻换色，
+            // 底板滑到之前新选中行的白字会落在浅色面板上，看不见。
+            let lit = match plate_at {
+                Some((top, height)) => self.scroll.bounds_for_item(child).is_some_and(|row| {
+                    plate_covers(
+                        f32::from(top),
+                        f32::from(height),
+                        f32::from(row.origin.y - list_top),
+                        f32::from(row.size.height),
+                    )
+                }),
+                None => *ix == self.selected,
+            };
+            children.push(self.render_row(*ix, item, has_plate, lit, pal, cx));
             i += 1;
         }
         self.row_children = row_children;
@@ -2603,13 +2985,19 @@ impl Launcher {
             .flex_col()
             .flex_1()
             .min_h_0()
-            .px(px(8.))
+            .px(px(LIST_PAD_X))
             .when(compact, |list| {
                 list.pt(px(COMPACT_LIST_TOP)).pb(px(COMPACT_LIST_BOTTOM))
             })
-            .when(!compact, |list| list.py(px(4.)))
+            .when(!compact, |list| list.py(px(LIST_PAD_Y)))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .on_mouse_move(cx.listener(|this, _, _, cx| {
+                if !this.pointer_active {
+                    this.pointer_active = true;
+                    cx.notify();
+                }
+            }))
             .children(children);
         let overflows = compact
             && SEARCH_BAR_HEIGHT
@@ -2941,8 +3329,9 @@ impl Launcher {
             .bottom(px(if self.compact() { COMPACT_MENU_BOTTOM } else { 46. }))
             .w(px(260.))
             .p(px(6.))
-            .rounded(px(14.))
-            .bg(pal.window)
+            .rounded(px(MENU_RADIUS))
+            // 不透明：菜单没有自己的模糊层，底色带一点透明的话，深色下会透出底下那几行的字。
+            .bg(Hsla { a: 1., ..pal.window })
             .border_1()
             .border_color(pal.separator)
             .shadow_lg()
@@ -2964,7 +3353,7 @@ impl Launcher {
                     .items_center()
                     .h(px(28.))
                     .px(px(10.))
-                    .rounded(px(7.))
+                    .rounded(px(MENU_ROW_RADIUS))
                     .when(on, |row| row.bg(pal.selection).text_color(pal.selection_fg))
                     .when(!on, |row| row.text_color(pal.fg))
                     .child(action.title.clone())
@@ -2983,9 +3372,10 @@ impl Launcher {
     }
 
     fn render_search_bar(&self, pal: &Palette, cx: &mut Context<Self>) -> AnyElement {
-        // 根搜索：图标和字号 22（设计稿方向 A）；分隔线只在下面有内容时出现。范围里沿用原来的 20。
+        // 图标和字号 22（设计稿方向 A），进了范围也不变：搜索框是同一个对象，进出范围时字不该跳一下大小。
+        // 分隔线只在下面有内容时出现。
         let root = self.scope.is_none();
-        let text_size = px(if root { 22. } else { 20. });
+        let text_size = px(22.);
         let separated = !self.compact() || self.panel_height > SEARCH_BAR_HEIGHT;
         let mut bar = div()
             .relative()
@@ -3007,19 +3397,34 @@ impl Launcher {
             );
         if let Some(active) = &self.scope {
             let (bg, fg) = style::scope_colors(active.scope.tint, pal.dark);
-            bar = bar.child(
+            let label = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .h(px(26.))
+                .px(px(10.))
+                .rounded(px(7.))
+                .bg(bg)
+                .text_color(fg)
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .child(active.scope.label.clone());
+            // 标签从搜索图标右边展开、把输入的字推开，和面板变宽是同一拍；减少动态效果时直接出现。
+            bar = bar.child(if crate::motion::enabled() && self.scope_entered_live {
                 div()
                     .flex()
                     .flex_none()
-                    .items_center()
-                    .h(px(26.))
-                    .px(px(10.))
-                    .rounded(px(7.))
-                    .bg(bg)
-                    .text_color(fg)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(active.scope.label.clone()),
-            );
+                    .overflow_hidden()
+                    .child(label)
+                    .with_animation(
+                        SharedString::from(format!("scope-label-{}", active.scope.id)),
+                        Animation::new(crate::motion::BASE).with_easing(ease_out_quint()),
+                        |wrap, t| wrap.max_w(px(SCOPE_LABEL_MAX * t)).opacity(t),
+                    )
+                    .into_any_element()
+            } else {
+                label.into_any_element()
+            });
         }
         bar = bar.child(
             div()
@@ -3185,10 +3590,10 @@ impl Render for Launcher {
         let body = match layout {
             Layout::List => {
                 self.expanded_agent_info = None;
-                self.render_list(&pal, cx)
+                self.render_list(&pal, window, cx)
             }
             Layout::Split => {
-                let list = self.render_list(&pal, cx);
+                let list = self.render_list(&pal, window, cx);
                 let detail = self.render_current_detail(&pal, window, cx);
                 div()
                     .flex()
@@ -3219,6 +3624,33 @@ impl Render for Launcher {
                     .into_any_element()
             }
         };
+
+        // 进出范围后新内容晚一拍淡入（容器先动）；根搜索里打字时结果直接出现，不淡入。
+        // 范围里一直包着这一层（只是不淡入时恒为不透明）：包不包来回切的话，里面的元素状态会跟着重置。
+        let body = if self.compact() {
+            body
+        } else {
+            let fade = self.content_fade && crate::motion::enabled();
+            div()
+                .flex()
+                .flex_col()
+                .flex_1()
+                .min_h_0()
+                .child(body)
+                .with_animation(
+                    ElementId::NamedInteger("scope-content".into(), self.content_generation),
+                    Animation::new(crate::motion::BASE),
+                    move |body, t| {
+                        body.opacity(if fade {
+                            crate::motion::delayed(t, CONTENT_FADE_DELAY)
+                        } else {
+                            1.
+                        })
+                    },
+                )
+                .into_any_element()
+        };
+        self.settled = self.visible;
 
         div()
             .id("launcher")
@@ -3251,6 +3683,8 @@ mod tests {
         Deactivated, Escape, RESHOW_GRACE, ViewedCompletions, end_position, on_deactivated,
         on_escape, placeholder_for, provider_of, selection_after_refresh, should_reset,
         compact_height, section_count, NO_RESULTS_HEIGHT, PANEL_MAX_HEIGHT, SEARCH_BAR_HEIGHT,
+        FormRuns, Resize, hint_shows_title, is_new_list, keep_section_order, list_layout_key,
+        plate_covers, resize_transition,
     };
     use crate::provider::Item;
 
@@ -3313,17 +3747,17 @@ mod tests {
     #[test]
     fn escape_in_the_clipboard_closes_the_panel_instead_of_going_back() {
         // 用户要求：剪贴板里按 Esc 直接关掉，不退回主搜索（输入了筛选词也一样）。
-        assert_eq!(on_escape(false, Some("clipboard")), Escape::Hide);
+        assert_eq!(on_escape(false, Some("clipboard"), false), Escape::Hide);
         // 其他范围不变：Esc 仍是「返回」（插件命令的表单靠它回到主搜索）。
-        assert_eq!(on_escape(false, Some("translate")), Escape::ExitScope);
+        assert_eq!(on_escape(false, Some("translate"), false), Escape::ExitScope);
         assert_eq!(
-            on_escape(false, Some("plugins:dev.helmp.flomo/memo")),
+            on_escape(false, Some("plugins:dev.helmp.flomo/memo"), false),
             Escape::ExitScope
         );
-        assert_eq!(on_escape(false, None), Escape::Hide);
+        assert_eq!(on_escape(false, None, false), Escape::Hide);
         // 有结果（出错说明等）盖在列表上时，先关掉结果，哪里都不去。
-        assert_eq!(on_escape(true, Some("clipboard")), Escape::DismissResult);
-        assert_eq!(on_escape(true, None), Escape::DismissResult);
+        assert_eq!(on_escape(true, Some("clipboard"), false), Escape::DismissResult);
+        assert_eq!(on_escape(true, None, false), Escape::DismissResult);
     }
 
     #[test]
@@ -3451,6 +3885,151 @@ mod tests {
             section_count(&[item("应用"), item("应用"), item("命令"), item(""), item("命令")]),
             3
         );
+    }
+
+    fn in_section(id: &str, badge: &str) -> Item {
+        Item {
+            badge: badge.into(),
+            ..item(id, false)
+        }
+    }
+
+    fn ids(items: &[Item]) -> Vec<&str> {
+        items.iter().map(|item| item.id.as_str()).collect()
+    }
+
+    #[test]
+    fn typing_moves_the_selection_to_the_new_first_result() {
+        // 打 `pr` 时第一条是 Processes；再打一个 `e`，第一条成了「预览」，Processes 还在列表里。
+        // 选中项要是按 id 留在 Processes 上，用户看着第一条按回车，打开的却不是它。
+        let after_pre = [item("apps:preview", false), item("processes:open", false)];
+        let fresh = is_new_list(false, "pr", "pre");
+        assert!(fresh);
+        assert_eq!(selection_after_refresh(&after_pre, Some("processes:open"), fresh), 0);
+        // 同一个输入的后台刷新（每秒一次、文件晚到）：用户按 ↓ 选的那条不能被拉回第一条。
+        let refreshed = is_new_list(false, "pre", "pre");
+        assert!(!refreshed);
+        assert_eq!(selection_after_refresh(&after_pre, Some("processes:open"), refreshed), 1);
+        // 进入范围、切换筛选时输入可能没变，靠标记。
+        assert!(is_new_list(true, "", ""));
+    }
+
+    #[test]
+    fn late_sections_are_appended_so_rows_already_on_screen_stay_put() {
+        // 第一次搜 `report`：应用、网页搜索先出来，Spotlight 一两秒后才返回文件。引擎按分数把
+        // 「文件」排到「网页搜索」前面；照这个顺序画，用户正看着（或已经选中）的行会被往下挤。
+        let shown = [in_section("apps:reporter", "应用"), in_section("web:google", "网页搜索")];
+        let from_engine = vec![
+            in_section("apps:reporter", "应用"),
+            in_section("files:/a/report.pdf", "文件"),
+            in_section("files:/a/REPORT.md", "文件"),
+            in_section("web:google", "网页搜索"),
+        ];
+        let kept = keep_section_order(&shown, from_engine);
+        assert_eq!(
+            ids(&kept),
+            ["apps:reporter", "web:google", "files:/a/report.pdf", "files:/a/REPORT.md"]
+        );
+        // 已有的小节里多了一条（索引刚建完）：小节内仍按引擎的顺序，不拆出第二个同名小节。
+        let grown = vec![
+            in_section("apps:reporter", "应用"),
+            in_section("apps:reports", "应用"),
+            in_section("web:google", "网页搜索"),
+        ];
+        assert_eq!(
+            ids(&keep_section_order(&shown, grown)),
+            ["apps:reporter", "apps:reports", "web:google"]
+        );
+        // 之前什么都没有：就是引擎给的顺序。
+        let first = vec![in_section("web:google", "网页搜索"), in_section("apps:reporter", "应用")];
+        assert_eq!(ids(&keep_section_order(&[], first)), ["web:google", "apps:reporter"]);
+    }
+
+    #[test]
+    fn a_translation_requested_before_the_text_changed_is_discarded() {
+        // 输入即译：「hello」的请求还在路上，原文改成了「hello world」。新请求要等防抖到点才发，
+        // 这期间旧请求回来——它的译文对不上现在的原文，不能显示（更不能被复制走）。
+        let mut runs = FormRuns::default();
+        let hello = runs.start();
+        assert!(runs.is_current(hello));
+        runs.supersede();
+        assert!(!runs.is_current(hello), "原文一改，在途的请求就作废");
+        // 防抖到点后发的新请求才算数；它发出去以后，更早的请求仍然作废。
+        let hello_world = runs.start();
+        assert!(runs.is_current(hello_world));
+        assert!(!runs.is_current(hello));
+    }
+
+    #[test]
+    fn the_panel_morphs_only_when_it_is_already_on_screen() {
+        // 进出范围（宽 600↔720）时面板在眼前变形；
+        let (visible, settled) = (true, true);
+        assert_eq!(resize_transition(visible, settled, true, false), Resize::Morph);
+        assert_eq!(resize_transition(visible, settled, false, true), Resize::Morph);
+        // 根搜索里结果多了少了，只变高度。
+        assert_eq!(resize_transition(visible, settled, true, true), Resize::Height);
+        // 唤起时带着上次的范围、或为展示结果重新弹出：面板出现的那一下必须就是最终尺寸，
+        // 否则每次唤起都要看它从一行长成整块。
+        assert_eq!(resize_transition(visible, false, true, false), Resize::Jump);
+        // 收起：窗口已经不在屏幕上，直接缩回一行。
+        assert_eq!(resize_transition(false, true, false, true), Resize::Jump);
+        assert_eq!(resize_transition(false, true, true, true), Resize::Jump);
+    }
+
+    #[test]
+    fn long_action_names_give_way_to_the_subtitle() {
+        // 选中行右侧写着回车做什么。动作名很长时（网页搜索的「在浏览器中打开」）它会把网址挤成半截，
+        // 选中的那行反而比没选中的少了信息：这时只留键帽。
+        assert!(hint_shows_title("打开"));
+        assert!(hint_shows_title("Open"));
+        assert!(hint_shows_title("Paste"));
+        assert!(hint_shows_title("复制结果"));
+        assert!(!hint_shows_title("在浏览器中打开"));
+        assert!(!hint_shows_title("Open in Browser"));
+    }
+
+    #[test]
+    fn escape_closes_the_extension_list_before_the_panel() {
+        // 空输入按 Tab 调出扩展列表后，Esc 先回到原来的输入（和 ⌘K 菜单一样逐层退），再按才收起面板。
+        assert_eq!(on_escape(false, None, true), Escape::CloseExtensions);
+        assert_eq!(on_escape(false, None, false), Escape::Hide);
+        // 进了范围以后扩展列表已经不在了，Esc 照常是「返回」。
+        assert_eq!(on_escape(false, Some("translate"), false), Escape::ExitScope);
+    }
+
+    #[test]
+    fn text_turns_white_only_on_the_row_the_plate_mostly_covers() {
+        // 按 ↓ 后底板从第 1 行（0–40）滑向第 2 行（40–80）。浅色下选中文字是白的：
+        // 底板还没到就把第 2 行变白，字会落在浅色面板上看不见；所以谁被盖住大半谁才变白。
+        let rows = [(0., 40.), (40., 40.)];
+        let lit = |plate_top: f32| rows.map(|(top, height)| plate_covers(plate_top, 40., top, height));
+        assert_eq!(lit(0.), [true, false]);
+        assert_eq!(lit(12.), [true, false], "刚起步：字还在第 1 行上");
+        assert_eq!(lit(28.), [false, true], "过半：换到第 2 行");
+        assert_eq!(lit(40.), [false, true]);
+        // 正好一半时两行都不算过半，但绝不会两行同时变白。
+        assert_eq!(lit(20.), [false, false]);
+        // 行高不同（双行 50、单行 40）时按各自的一半算。
+        assert!(!plate_covers(30., 40., 0., 50.));
+        assert!(plate_covers(20., 50., 0., 50.));
+    }
+
+    #[test]
+    fn the_selection_plate_trusts_last_frames_rows_only_while_the_list_is_unchanged() {
+        // 选中底板按上一帧量出来的行位置定位。每秒的后台刷新会换一批内容相同的结果：指纹不变，
+        // 底板不用让位（否则每秒闪一下）。行多了少了、小节变了、单行变双行，位置就不作数了。
+        let list = [in_section("apps:a", "应用"), in_section("apps:b", "应用")];
+        let same = [in_section("apps:a", "应用"), in_section("apps:b", "应用")];
+        assert_eq!(list_layout_key(true, &list), list_layout_key(true, &same));
+        let reordered = [in_section("apps:b", "应用"), in_section("apps:a", "应用")];
+        assert_ne!(list_layout_key(true, &list), list_layout_key(true, &reordered));
+        let regrouped = [in_section("apps:a", "应用"), in_section("apps:b", "文件")];
+        assert_ne!(list_layout_key(true, &list), list_layout_key(true, &regrouped));
+        let mut taller = [in_section("apps:a", "应用"), in_section("apps:b", "应用")];
+        taller[1].subtitle = "/Applications/B.app".into();
+        assert_ne!(list_layout_key(true, &list), list_layout_key(true, &taller));
+        // 根搜索和范围里的行高不同。
+        assert_ne!(list_layout_key(true, &list), list_layout_key(false, &list));
     }
 
     #[test]

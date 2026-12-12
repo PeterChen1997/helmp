@@ -831,7 +831,7 @@ impl ModelsPane {
             let chip = if default_id.as_deref() == Some(model.id.as_str()) {
                 Some(chip(
                     tr("默认", "Default"),
-                    pal.accent.opacity(0.12),
+                    pal.accent.opacity(crate::style::SELECTION_TINT),
                     pal.accent,
                     None,
                 ))
@@ -860,7 +860,7 @@ impl ModelsPane {
                 row(ix == 0, pal)
                     .id(SharedString::from(format!("model-{}", model.id)))
                     .min_h(px(46.))
-                    .when(on, |row| row.bg(pal.accent.opacity(0.1)))
+                    .when(on, |row| row.bg(pal.accent.opacity(crate::style::SELECTION_TINT)))
                     .child(
                         div()
                             .flex()
@@ -1050,6 +1050,8 @@ impl ModelsPane {
                             },
                             pal,
                         )
+                        // 测试中：按钮变淡、不再是可点的手型，和左边的「测试中…」一起说明正在等。
+                        .when(running, |button| button.opacity(0.5).cursor_default())
                         .when(!running, |button| {
                             button
                                 .on_click(cx.listener(|this, _: &ClickEvent, _, cx| this.test(cx)))

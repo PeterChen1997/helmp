@@ -85,6 +85,17 @@ pub fn dark() -> Palette {
     }
 }
 
+/// 压在画面上的深色提示条的黑底不透明度（截图的尺寸标签、操作提示、「已复制」、钉图缩放百分比）。
+/// 以前各处 0.66 / 0.72 / 0.78 各写各的。
+pub const SCRIM_HINT: f32 = 0.78;
+/// 带按钮的提示条要更实一些，按钮才看得清。
+pub const SCRIM_ACTIONS: f32 = 0.88;
+/// 设置窗口里次级列表（模型、扩展、插件、忽略的应用）选中 / 展开那一行的底色：主色乘这个不透明度。
+/// 以前 0.08 / 0.10 / 0.12 三种。
+pub const SELECTION_TINT: f32 = 0.12;
+/// 录屏、停止按钮的红色：压在用户画面上，不随浅 / 深色变。
+pub const RECORDING_RED: u32 = 0xFF3B30;
+
 /// 当前应使用的配色：设置里强制浅 / 深色优先，否则跟随窗口外观。
 pub fn palette(window: &Window) -> Palette {
     let mut pal = match crate::config::get().appearance {

@@ -43,9 +43,9 @@ const BODY_PAD_X: f64 = 11.0;
 const BODY_PAD_BOTTOM: f64 = 14.0;
 /// 窗口窄于这个宽度时（过渡中）不显示原生编辑器。
 const MIN_EDITOR_W: f64 = 160.0;
-/// 停靠便签耳标 ↔ 卡片的窗口过渡时长与帧间隔（约 120 帧/秒）。
-const DOCK_ANIM: Duration = Duration::from_millis(160);
-const ANIM_TICK: Duration = Duration::from_millis(8);
+/// 停靠便签耳标 ↔ 卡片的窗口过渡时长与帧间隔：和面板变形用同一组（见 `crate::motion`）。
+const DOCK_ANIM: Duration = crate::motion::BASE;
+const ANIM_TICK: Duration = crate::motion::FRAME;
 
 /// 供 `Provider` 线程只读查询的内存快照（主线程更新完便签后同步刷新）。
 static SNAPSHOT: OnceLock<RwLock<Vec<Note>>> = OnceLock::new();
@@ -1356,8 +1356,13 @@ fn sync_all_windows_for_screens(screens: &[DisplayInfo], cx: &mut App) {
             if !tweens.is_empty() {
                 // 每帧 `setFrame:display:` 会让 GPUI 按新尺寸同步重画，内容跟着窗口长大，不会先闪一帧。
                 // 期间有新的同步（再次悬停、移开、删除）就让位：新一轮从当前帧继续，不会跳。
+                // 系统开了「减少动态效果」：不走中间帧，下面直接设到终点。
+                let animated = crate::motion::enabled();
                 let start = Instant::now();
                 loop {
+                    if !animated {
+                        break;
+                    }
                     cx.background_executor().timer(ANIM_TICK).await;
                     if LAYOUT_SEQ.load(Ordering::Relaxed) != seq {
                         return;
@@ -1395,7 +1400,7 @@ fn tween_frame(from: Frame, to: Frame, t: f64) -> Frame {
     if t >= 1.0 {
         return to;
     }
-    let e = 1.0 - (1.0 - t).powi(3);
+    let e = crate::motion::ease_out(t);
     let lerp = |a: f64, b: f64| (a + (b - a) * e).round();
     Frame {
         x: lerp(from.x, to.x),

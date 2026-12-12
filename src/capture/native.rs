@@ -54,10 +54,9 @@ pub fn setup(window: &Window, kind: Kind, frame: Rect, offscreen: bool) {
         _ => NSPopUpMenuWindowLevel,
     };
     ns_window.setLevel(level);
-    if kind == Kind::Overlay {
-        // GPUI 的弹出窗口默认有 AppKit 工具窗口动画。截图遮罩就绪后立即显示。
-        ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
-    }
+    // GPUI 的弹出窗口默认有 AppKit 工具窗口动画。截图遮罩就绪后要立即显示；钉图、提示、识别结果、红框
+    // 也都关掉：同一套截图界面里不能有的窗口瞬间出现、有的带系统动画。提示的淡出由 `fade_out` 自己做。
+    ns_window.setAnimationBehavior(NSWindowAnimationBehavior::None);
     ns_window.setCollectionBehavior(
         NSWindowCollectionBehavior::CanJoinAllSpaces
             | NSWindowCollectionBehavior::FullScreenAuxiliary
@@ -85,6 +84,13 @@ pub fn setup(window: &Window, kind: Kind, frame: Rect, offscreen: bool) {
     };
     ns_window.setFrame_display(rect, true);
     ns_window.invalidateShadow();
+}
+
+/// 整个窗口（连阴影）的不透明度，0–1。提示消失前淡出用。
+pub fn set_alpha(window: &Window, alpha: f64) {
+    if let Some(ns_window) = crate::panel::ns_window(window) {
+        ns_window.setAlphaValue(alpha.clamp(0.0, 1.0));
+    }
 }
 
 pub fn ns_rect(rect: Rect) -> NSRect {

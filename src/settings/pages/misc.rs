@@ -22,6 +22,45 @@ const AUTHOR_BLOG_LABEL: &str = "blog.peterchen97.cn";
 static MCP_CONNECT_STATUS: std::sync::Mutex<Option<Result<String, String>>> =
     std::sync::Mutex::new(None);
 
+/// 哪个 agent 的「连接」按钮正处在过渡状态（见 [`connect_button`]）。
+static MCP_CONNECT_PHASE: std::sync::Mutex<Option<(crate::mcp::connect::Agent, ConnectPhase)>> =
+    std::sync::Mutex::new(None);
+
+/// 「连接」失败后按钮上保留「连接失败」多久，再变回可以重试的样子。
+const CONNECT_FAILED_FOR: std::time::Duration = std::time::Duration::from_millis(1500);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConnectPhase {
+    /// 点了，正在写 agent 的配置。
+    Connecting,
+    /// 刚失败。
+    Failed,
+}
+
+/// 「连接」按钮上的字，以及能不能点。
+///
+/// 写配置要一小会儿，以前这期间按钮纹丝不动，结果只在页面最下面出一行字：用户不知道点没点上，
+/// 会再点一次。现在点下去按钮立刻变成「连接中…」并禁用；失败时在被点的那个按钮上直接写「连接失败」。
+fn connect_button(
+    status: &crate::mcp::connect::Status,
+    phase: Option<ConnectPhase>,
+) -> (&'static str, bool) {
+    use crate::mcp::connect::Status;
+    match (phase, status) {
+        (Some(ConnectPhase::Connecting), _) => (tr("连接中…", "Connecting…"), true),
+        (Some(ConnectPhase::Failed), _) => (tr("连接失败", "Failed"), true),
+        (None, Status::Connected) => (tr("已连接", "Connected"), true),
+        (None, Status::Outdated(_)) => (tr("重新连接", "Reconnect"), false),
+        (None, Status::NotConnected) => (tr("连接", "Connect"), false),
+    }
+}
+
+fn set_connect_phase(phase: Option<(crate::mcp::connect::Agent, ConnectPhase)>) {
+    *MCP_CONNECT_PHASE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = phase;
+}
+
 impl SettingsView {
     pub(in crate::settings) fn render_agents(
         &mut self,
@@ -97,11 +136,11 @@ impl SettingsView {
                 .config_path()
                 .map(|path| display_path(&path))
                 .unwrap_or_default();
-            let button = match status {
-                Status::Connected => tr("已连接", "Connected"),
-                Status::Outdated(_) => tr("重新连接", "Reconnect"),
-                Status::NotConnected => tr("连接", "Connect"),
-            };
+            let phase = MCP_CONNECT_PHASE
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .and_then(|(busy, phase)| (busy == agent).then_some(phase));
+            let (button, disabled) = connect_button(&status, phase);
             rows.push(
                 widgets::row(
                     widgets::label_with_help(
@@ -112,12 +151,15 @@ impl SettingsView {
                     widgets::push_button(
                         SharedString::from(format!("mcp-connect-{}", agent.slug())),
                         button,
-                        status == Status::Connected,
+                        disabled,
                         cx.listener(move |_, _: &ClickEvent, _, cx| {
+                            set_connect_phase(Some((agent, ConnectPhase::Connecting)));
+                            cx.notify();
                             cx.spawn(async move |this, cx: &mut AsyncApp| {
                                 let result = cx
                                     .background_spawn(async move { connect::install(agent) })
                                     .await;
+                                let failed = result.is_err();
                                 let message = match result {
                                     Ok(installed) => Ok(connect::describe(agent, &installed)),
                                     Err(err) => Err(format!("{err:#}")),
@@ -125,7 +167,13 @@ impl SettingsView {
                                 *MCP_CONNECT_STATUS
                                     .lock()
                                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(message);
+                                set_connect_phase(failed.then_some((agent, ConnectPhase::Failed)));
                                 let _ = this.update(cx, |_, cx| cx.notify());
+                                if failed {
+                                    cx.background_executor().timer(CONNECT_FAILED_FOR).await;
+                                    set_connect_phase(None);
+                                    let _ = this.update(cx, |_, cx| cx.notify());
+                                }
                             })
                             .detach();
                         }),
@@ -632,7 +680,7 @@ impl SettingsView {
             .px(px(14.))
             .py(px(10.))
             .rounded(px(10.))
-            .bg(pal.accent.opacity(0.12))
+            .bg(pal.accent.opacity(crate::style::SELECTION_TINT))
             .child(
                 div()
                     .flex()
@@ -991,4 +1039,26 @@ fn theme_thumb_half(pal: &Palette, image: Option<std::path::PathBuf>) -> Div {
         )
         .child(div().flex().flex_col().gap(px(3.)).mx(px(8.)).mt(px(6.)).child(line(pal.fg, 0.5)).child(line(pal.muted, 0.7)))
         .child(div().flex().flex_col().gap(px(3.)).mx(px(8.)).mt(px(6.)).child(line(pal.fg, 0.4)).child(line(pal.muted, 0.6)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ConnectPhase, connect_button};
+    use crate::mcp::connect::Status;
+
+    #[test]
+    fn the_connect_button_shows_it_was_pressed_and_cannot_be_pressed_twice() {
+        // 写 agent 的配置要一小会儿。这期间按钮必须有变化、而且点不动：
+        // 以前它纹丝不动，用户以为没点上再点一次，就会并发写同一个配置文件。
+        let (label, disabled) = connect_button(&Status::NotConnected, Some(ConnectPhase::Connecting));
+        assert_eq!(label, "连接中…");
+        assert!(disabled);
+        // 失败写在被点的按钮上（不只是页面最下面那行字），过后变回可以重试。
+        let (label, _) = connect_button(&Status::NotConnected, Some(ConnectPhase::Failed));
+        assert_eq!(label, "连接失败");
+        assert_eq!(connect_button(&Status::NotConnected, None), ("连接", false));
+        // 成功后状态本身就是结果：已连接、不用再点；配置过期的可以重新连接。
+        assert_eq!(connect_button(&Status::Connected, None), ("已连接", true));
+        assert_eq!(connect_button(&Status::Outdated("old".into()), None), ("重新连接", false));
+    }
 }

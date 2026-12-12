@@ -218,6 +218,15 @@ pub fn panel_expanded(results: usize) {
     track("panel_expand", json!({ "results": results_bucket(results) }));
 }
 
+/// 主搜索里按 Tab 调出了扩展列表（没有选中项可进时）：Umami 记 `extensions_browse`，
+/// 只带当时是空输入还是「这个输入没有结果」，不带搜索词。
+pub fn extensions_browsed(blank_query: bool) {
+    track(
+        "extensions_browse",
+        json!({ "from": if blank_query { "empty" } else { "no_results" } }),
+    );
+}
+
 fn results_bucket(results: usize) -> &'static str {
     match results {
         0..=3 => "1-3",

@@ -652,17 +652,6 @@ fn frame_keeping_top_center(frame: NSRect, size: NSSize) -> NSRect {
     NSRect::new(NSPoint::new(x, top - size.height), size)
 }
 
-/// 高度动画的缓动：ease-out（三次方），`t` 在 0..=1。
-pub fn ease_out(t: f64) -> f64 {
-    let t = t.clamp(0.0, 1.0);
-    1.0 - (1.0 - t).powi(3)
-}
-
-/// 系统设置里开了「减少动态效果」：面板改高度不做动画，直接跳。
-pub fn reduce_motion() -> bool {
-    objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
-}
-
 /// 调整面板宽高，返回实际尺寸。
 ///
 /// 不能在 GPUI 的窗口 update 里调用：改 frame 会同步触发 GPUI 的 resize 回调，回调要再借一次 App
@@ -821,16 +810,6 @@ mod tests {
         assert_eq!(expanded, rect(396.0, 188.0, 720.0, 520.0));
         assert_eq!(frame_keeping_top_center(expanded, grown.size), grown);
         assert_eq!(frame_keeping_top_center(expanded, frame.size), frame);
-    }
-
-    #[test]
-    fn height_animation_eases_out_and_lands_exactly() {
-        // 120 ms 的 ease-out：一开始就明显在动（跟手），结尾慢下来，终点不能差一点点（会留下一条缝）。
-        assert_eq!(ease_out(0.0), 0.0);
-        assert_eq!(ease_out(1.0), 1.0);
-        assert!(ease_out(0.25) > 0.5, "前 1/4 时间应走完一半以上");
-        assert_eq!(ease_out(2.0), 1.0);
-        assert_eq!(ease_out(-1.0), 0.0);
     }
 
     #[test]

@@ -20,7 +20,7 @@ use std::io::{BufRead as _, BufReader};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, RwLock};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::Result;
@@ -439,10 +439,24 @@ struct Recent {
     entries: Arc<Vec<Entry>>,
 }
 
+/// 后台搜索搜完一次就往这里放一个信号（见 [`search_finished`]）。容量 1：还有一个没被取走时不用再放。
+static SEARCH_DONE: LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
+    LazyLock::new(|| async_channel::bounded(1));
+
+/// 文件搜索在后台搜完时收到一个信号。
+///
+/// 根搜索不等 Spotlight（首次查询要 1–3 秒），先返回手头有的。启动器收到信号就重查一次，
+/// 把晚到的结果补上；以前靠它每秒一次的刷新，结果搜完了还要再干等最多一秒。
+pub fn search_finished() -> async_channel::Receiver<()> {
+    SEARCH_DONE.1.clone()
+}
+
 struct Inner {
     backend: Box<dyn Backend>,
     state: Mutex<State>,
     ready: Condvar,
+    /// 搜完一次后通知谁（正式环境是 [`SEARCH_DONE`]）。
+    done: async_channel::Sender<()>,
     recent: RwLock<Recent>,
     recent_loading: AtomicBool,
 }
@@ -550,6 +564,8 @@ impl Inner {
         state.cache.truncate(CACHE_SIZE);
         drop(state);
         self.ready.notify_all();
+        // 没在等的调用方（根搜索）靠这个信号回来取结果。
+        let _ = self.done.try_send(());
     }
 
     fn load_recent(&self, settings: &Settings) {
@@ -607,11 +623,20 @@ impl Files {
     }
 
     fn with_backend(backend: Box<dyn Backend>, settings: fn() -> Settings) -> Self {
+        Self::notifying(backend, settings, SEARCH_DONE.0.clone())
+    }
+
+    fn notifying(
+        backend: Box<dyn Backend>,
+        settings: fn() -> Settings,
+        done: async_channel::Sender<()>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 backend,
                 state: Mutex::default(),
                 ready: Condvar::new(),
+                done,
                 recent: RwLock::default(),
                 recent_loading: AtomicBool::new(false),
             }),
@@ -1212,6 +1237,29 @@ mod tests {
         assert_eq!(paths, [PathBuf::from("/r/report.pdf")]);
         // 换了个不以它为前缀的查询：旧结果不能顶上。
         assert!(files.hits(&settings, "pdf", false).is_empty());
+    }
+
+    #[test]
+    fn a_finished_background_search_signals_so_late_results_are_fetched_right_away() {
+        // 根搜索不等搜索线程（等待 0）：第一次问什么都拿不到。搜完必须发信号，启动器靠它马上重查；
+        // 不发的话晚到的文件要等每秒一次的刷新才出现，面板在用户已经开始看之后才又长一截。
+        let (done, finished) = async_channel::bounded(1);
+        let files = Files::notifying(
+            Box::new(Fixed(vec![PathBuf::from("/r/report.pdf")])),
+            no_settings,
+            done,
+        );
+        let settings = Settings {
+            roots: vec![PathBuf::from("/r")],
+            rules: Vec::new(),
+            in_root: true,
+        };
+        assert!(files.inner.search(&settings, "rep", Duration::ZERO).is_none());
+        assert!(finished.try_recv().is_err(), "还没搜完不该有信号");
+        finished.recv_blocking().expect("搜完应有信号");
+        // 收到信号时结果已经在缓存里：这次重查不用等就能拿到。
+        let hit = files.inner.search(&settings, "rep", Duration::ZERO).expect("结果应已就绪");
+        assert_eq!(hit.len(), 1);
     }
 
     #[test]

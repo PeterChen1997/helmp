@@ -63,7 +63,7 @@ impl Render for ActionToast {
             .pl(px(14.))
             .pr(px(6.))
             .rounded(px(10.))
-            .bg(black().opacity(0.82))
+            .bg(black().opacity(crate::style::SCRIM_ACTIONS))
             .text_color(white())
             .text_size(px(13.))
             .font_weight(FontWeight::MEDIUM)
@@ -111,7 +111,7 @@ impl Render for Toast {
             .gap(px(8.))
             .px(px(16.))
             .rounded(px(10.))
-            .bg(black().opacity(0.78))
+            .bg(black().opacity(crate::style::SCRIM_HINT))
             .text_color(white())
             .text_size(px(14.))
             .font_weight(FontWeight::MEDIUM)
@@ -188,11 +188,27 @@ pub fn show_actions(
         native::setup(window, native::Kind::Pin, frame, offscreen);
         native::present(window, false, offscreen);
     });
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        cx.background_executor().timer(SHOW_ACTIONS_FOR).await;
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-    })
-    .detach();
+    cx.spawn(async move |cx: &mut AsyncApp| dismiss(handle, SHOW_ACTIONS_FOR, cx).await)
+        .detach();
+}
+
+/// 停留 `after` 后淡出（[`crate::motion::FAST`]）再关掉窗口。以前到点直接消失，像被别的东西挡掉了。
+/// 系统开了「减少动态效果」时不淡，直接关。窗口已经被关掉（点了提示上的按钮）时什么也不做。
+async fn dismiss(handle: AnyWindowHandle, after: Duration, cx: &mut AsyncApp) {
+    cx.background_executor().timer(after).await;
+    let start = std::time::Instant::now();
+    while let Some(eased) =
+        crate::motion::progress(start.elapsed(), crate::motion::FAST, crate::motion::enabled())
+    {
+        if handle
+            .update(cx, |_, window, _| native::set_alpha(window, 1.0 - eased))
+            .is_err()
+        {
+            return;
+        }
+        cx.background_executor().timer(crate::motion::FRAME).await;
+    }
+    let _ = handle.update(cx, |_, window, _| window.remove_window());
 }
 
 fn popup_options(frame: Rect) -> WindowOptions {
@@ -233,11 +249,8 @@ pub fn show(text: &str, shot: &Shot, cx: &mut App) {
         native::setup(window, native::Kind::Toast, frame, offscreen);
         native::present(window, false, offscreen);
     });
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        cx.background_executor().timer(SHOW_FOR).await;
-        let _ = handle.update(cx, |_, window, _| window.remove_window());
-    })
-    .detach();
+    cx.spawn(async move |cx: &mut AsyncApp| dismiss(handle, SHOW_FOR, cx).await)
+        .detach();
 }
 
 #[cfg(test)]

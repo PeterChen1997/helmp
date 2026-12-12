@@ -51,7 +51,7 @@ const FINISH_TIMEOUT: Duration = Duration::from_secs(8);
 const START_TIMEOUT: Duration = Duration::from_secs(15);
 /// 退出 Helmp 时等录屏写完最多多久（同样从发出停止算起，含停流回调）。
 const QUIT_TIMEOUT: Duration = Duration::from_secs(3);
-const RED: u32 = 0xFF3B30;
+use crate::style::RECORDING_RED as RED;
 
 /// 从哪开始录的（埋点用）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

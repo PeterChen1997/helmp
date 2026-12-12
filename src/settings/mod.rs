@@ -24,7 +24,7 @@ use crate::i18n::{tr, trf};
 use crate::style::{self, Palette};
 
 use hotkey::{HotkeyEvent, HotkeyRecorder};
-pub use model::Page;
+pub use model::{Page, extension_meta};
 pub use plugins_pane::reveal as reveal_plugin;
 
 const WINDOW_SIZE: Size<Pixels> = size(px(840.), px(640.));

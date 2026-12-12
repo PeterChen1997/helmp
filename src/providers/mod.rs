@@ -8,7 +8,7 @@ mod calculator;
 mod processes;
 pub mod clipboard;
 mod dictionary;
-mod files;
+pub(crate) mod files;
 pub(crate) mod notes;
 pub mod plugins;
 pub mod mcp;

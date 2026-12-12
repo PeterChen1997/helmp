@@ -723,7 +723,7 @@ fn script_dir_row(
         .px(px(14.))
         .border_b_1()
         .border_color(pal.separator)
-        .when(selected, |el| el.bg(pal.accent.opacity(0.12)))
+        .when(selected, |el| el.bg(pal.accent.opacity(crate::style::SELECTION_TINT)))
         .child(
             div()
                 .flex_1()

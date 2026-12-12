@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Helmp 动效评审 · 方案对比</title>
+<style>
+  :root {
+    --page: #f2f2f5; --ink: #1d1d1f; --sub: #6e6e73; --line: rgba(0,0,0,.1); --cardbg: #fff;
+    --panel: rgba(246,246,248,.62); --fg: #1d1d1f; --muted: #6e6e73; --sep: rgba(0,0,0,.08);
+    --sel: #0b63e5; --selfg: #fff; --selmuted: rgba(255,255,255,.88); --key: rgba(0,0,0,.07); --keyfg: #3a3a3c;
+    --win: rgba(252,252,253,.94); --cardfill: rgba(255,255,255,.6); --soft: rgba(0,0,0,.075);
+    --wall: linear-gradient(135deg,#9fc3e8 0%,#d9c7ec 45%,#f3d9c4 100%);
+  }
+  :root[data-theme="dark"] {
+    --page: #151517; --ink: #f5f5f7; --sub: #a1a1a6; --line: rgba(255,255,255,.12); --cardbg: #1e1e20;
+    --panel: rgba(38,38,41,.66); --fg: #f5f5f7; --muted: #a1a1a6; --sep: rgba(255,255,255,.1);
+    --sel: #0a5fd6; --selfg: #fff; --selmuted: rgba(255,255,255,.85); --key: rgba(255,255,255,.12); --keyfg: #e5e5ea;
+    --win: rgba(30,30,32,.95); --cardfill: rgba(255,255,255,.07); --soft: rgba(255,255,255,.13);
+    --wall: linear-gradient(135deg,#1b2a44 0%,#3a2a4f 50%,#4a2f2a 100%);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--page); color: var(--ink); font: 14px/1.6 -apple-system, "PingFang SC", "Helvetica Neue", sans-serif; }
+  .wrap { max-width: 860px; margin: 0 auto; padding: 28px 16px 80px; }
+  h1 { font-size: 22px; margin: 0 0 6px; text-wrap: balance; }
+  h2 { font-size: 17px; margin: 0 0 4px; }
+  p { margin: 6px 0; } .sub { color: var(--sub); font-size: 13px; }
+  .tools { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; padding: 10px 0; background: var(--page); border-bottom: 1px solid var(--line); margin-bottom: 18px; }
+  .seg { display: inline-flex; padding: 2px; border-radius: 9px; background: var(--key); }
+  .seg button, .btn { font: inherit; font-size: 13px; color: var(--ink); border: 0; background: transparent; padding: 5px 11px; border-radius: 7px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--cardbg); box-shadow: 0 1px 2px rgba(0,0,0,.18); font-weight: 600; }
+  .btn { background: var(--key); } .btn:hover { filter: brightness(.95); }
+  .btn.primary { background: var(--sel); color: #fff; }
+  label.chk { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+  section { background: var(--cardbg); border: 1px solid var(--line); border-radius: 16px; padding: 18px; margin: 0 0 22px; }
+  .bar2 { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0 10px; }
+  .rec { font-size: 11px; font-weight: 700; color: #fff; background: #1f8a3b; border-radius: 6px; padding: 1px 6px; margin-left: 4px; }
+  .note { font-size: 13px; color: var(--sub); min-height: 3.2em; margin-top: 10px; }
+  .note b { color: var(--ink); }
+  .stage { position: relative; height: 600px; border-radius: 14px; background: var(--wall); overflow: hidden; display: flex; justify-content: center; align-items: flex-start; padding-top: 34px; outline: none; }
+  .stage:focus-visible { box-shadow: 0 0 0 3px rgba(11,99,229,.45); }
+  .stage.short { height: 420px; }
+  .scroller { overflow-x: auto; }
+  .scroller .stage { min-width: 760px; }
+  /* 面板 */
+  .panel { position: relative; width: 600px; border-radius: 26px; background: var(--panel); color: var(--fg); font-size: 13px;
+    -webkit-backdrop-filter: blur(30px) saturate(1.6); backdrop-filter: blur(30px) saturate(1.6);
+    box-shadow: 0 0 0 .5px rgba(255,255,255,.35) inset, 0 18px 50px rgba(0,0,0,.28), 0 0 0 .5px rgba(0,0,0,.18); overflow: hidden; }
+  .sbar { display: flex; align-items: center; gap: 12px; height: 52px; padding: 0 20px; border-bottom: 1px solid var(--sep); white-space: nowrap; }
+  .sbar svg { flex: none; color: var(--muted); }
+  .q { font-size: 22px; } .q.small { font-size: 20px; }
+  .caret { display: inline-block; width: 1.5px; height: 24px; background: var(--sel); margin-left: 1px; vertical-align: -4px; }
+  .chip { flex: none; height: 26px; line-height: 26px; padding: 0 10px; border-radius: 7px; background: rgba(232,121,10,.18); color: #b85c00; font-weight: 600; overflow: hidden; }
+  :root[data-theme="dark"] .chip { background: rgba(232,121,10,.3); color: #ffc58a; }
+  .list { position: relative; padding: 4px 8px 8px; }
+  .secn { height: 24px; display: flex; align-items: center; padding: 0 12px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  .row { position: relative; z-index: 1; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 10px; border-radius: var(--rr, 10px); }
+  .row .ic { flex: none; width: 26px; height: 26px; border-radius: 6.5px; display: grid; place-items: center; color: #fff; font-size: 13px; font-weight: 700; }
+  .row .t { font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .row .s { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .row .hint { margin-left: auto; display: none; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; }
+  .kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 5px; font-size: 11.5px; font-weight: 500; background: var(--key); color: var(--keyfg); }
+  .row.on .hint { display: flex; }
+  /* 选中态三种画法 */
+  .mode-now .row.on, .mode-plate .row.on { color: var(--selfg); }
+  .mode-now .row.on { background: var(--sel); }
+  .mode-now .row.on .s, .mode-plate .row.on .s { color: var(--selmuted); }
+  .mode-now .row.on .kbd, .mode-plate .row.on .kbd { background: rgba(255,255,255,.22); color: #fff; }
+  .mode-now .row:not(.on):hover { background: var(--key); }
+  .plate { position: absolute; z-index: 0; left: 8px; right: 8px; top: 0; height: 40px; border-radius: var(--rr, 10px); background: var(--sel); will-change: transform; }
+  .mode-soft .plate { background: var(--soft); box-shadow: 0 0 0 .5px var(--sep) inset; }
+  .mode-soft .row.on .hint { color: var(--muted); }
+  .mode-plate .row.hov:not(.on), .mode-soft .row.hov:not(.on) { background: var(--key); }
+  .mode-soft .row.hov:not(.on) { background: transparent; box-shadow: 0 0 0 1px var(--sep) inset; }
+  .skel { height: 12px; border-radius: 6px; background: var(--key); }
+  .fadein { animation: fi var(--fi, 160ms) ease-out both; }
+  @keyframes fi { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+  .foot { display: flex; align-items: center; gap: 14px; height: 40px; padding: 0 14px 0 16px; border-top: 1px solid var(--sep); font-size: 12px; color: var(--keyfg); white-space: nowrap; }
+  .split { display: flex; height: 427px; }
+  .split .left { width: 310px; flex: none; border-right: 1px solid var(--sep); padding: 4px 8px; }
+  .split .right { flex: 1; padding: 22px 26px; min-width: 0; }
+  .card { border-radius: 10px; background: var(--cardfill); padding: 12px 16px; font: 13px/20px Menlo, monospace; }
+  .menu { position: absolute; right: 10px; bottom: 10px; width: 230px; padding: 6px; border-radius: var(--mr, 14px); background: var(--win); border: 1px solid var(--sep); box-shadow: 0 10px 28px rgba(0,0,0,.25); z-index: 3; }
+  .menu div { height: 28px; display: flex; align-items: center; padding: 0 10px; border-radius: var(--mir, 7px); }
+  .menu .mt { font-size: 12px; font-weight: 600; color: var(--muted); }
+  .menu .mo { background: var(--sel); color: #fff; }
+  table { border-collapse: collapse; font-size: 13px; width: 100%; margin-top: 10px; }
+  th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--sub); font-weight: 600; white-space: nowrap; }
+  code { font: 12px Menlo, monospace; background: var(--key); padding: 1px 5px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Helmp 动效评审 · 方案对比</h1>
+  <p class="sub">配合 <code>README.md</code> 看。每一节上方切换「现状 / 方案」，在同一个舞台上做同一个动作来比较。面板尺寸、行高、圆角、颜色取自 <code>src/launcher.rs</code>、<code>src/style.rs</code> 的当前数值；毛玻璃是 CSS 模拟，不是系统液态玻璃。</p>
+
+  <div class="tools">
+    <span class="seg" id="theme"><button data-v="light">浅色</button><button data-v="dark">深色</button></span>
+    <span class="seg" id="speed"><button data-v="1">原速</button><button data-v="4">慢放 ¼</button><button data-v="10">慢放 ⅒</button></span>
+    <label class="chk"><input type="checkbox" id="reduce"> 减少动态效果</label>
+  </div>
+
+  <!-- ① 选中态 -->
+  <section id="d1">
+    <h2>① 结果列表的选中态</h2>
+    <p class="sub">点一下舞台后用 ↑ ↓（按住连发），或把鼠标停在某一行上不动再按键，观察「一共有几块底色」。</p>
+    <div class="bar2">
+      <span class="seg" data-var><button data-v="now">现状</button><button data-v="plate">A · 单一底板滑动<span class="rec">推荐</span></button><button data-v="soft">B · 中性底板</button></span>
+      <button class="btn" data-act="up">↑</button><button class="btn" data-act="down">↓</button><button class="btn" data-act="burst">连按 3 次 ↓</button>
+    </div>
+    <div class="scroller"><div class="stage" tabindex="0"><div class="panel"></div></div></div>
+    <div class="note"></div>
+  </section>
+
+  <!-- ② 晚到的文件结果 -->
+  <section id="d2">
+    <h2>② 文件结果晚到时面板怎么长</h2>
+    <p class="sub">模拟第一次搜 <code>report</code>：应用、命令 15 ms 内返回；Spotlight 的文件结果晚到（本机实测首次查询 0.7–2.9 s，这里取 1.4 s，现状还要再等到下一次每秒刷新）。「先按一次 ↓ 再等」可以看选中行会不会被挤走。</p>
+    <div class="bar2">
+      <span class="seg" data-var><button data-v="now">现状</button><button data-v="append">A · 追加到末尾、到了就补<span class="rec">推荐</span></button><button data-v="reserve">B · 预留一行占位</button><button data-v="scope">C · 根搜索不等 Spotlight</button></span>
+      <button class="btn primary" data-act="play">重播</button><button class="btn" data-act="playdown">重播并先按一次 ↓</button>
+    </div>
+    <div class="scroller"><div class="stage" tabindex="0"><div class="panel"></div></div></div>
+    <div class="note"></div>
+  </section>
+
+  <!-- ③ 进出范围 -->
+  <section id="d3">
+    <h2>③ 进入 / 退出范围时面板的变形</h2>
+    <p class="sub">根搜索 600 宽、按内容高；范围里 720 × 520、多出标签和底栏。点「Tab 进入 / Esc 返回」，动画进行到一半再点一次看能不能原路折返。</p>
+    <div class="bar2">
+      <span class="seg" data-var><button data-v="now">现状</button><button data-v="morph">A · 宽高同一条曲线<span class="rec">推荐</span></button><button data-v="wide">B · 根搜索也用 720 宽</button></span>
+      <button class="btn primary" data-act="toggle">Tab 进入 / Esc 返回</button>
+    </div>
+    <div class="scroller"><div class="stage" tabindex="0"><div class="panel"></div></div></div>
+    <div class="note"></div>
+  </section>
+
+  <!-- ④ 圆角 -->
+  <section id="d4">
+    <h2>④ 圆角是否同心</h2>
+    <p class="sub">面板圆角 26、列表内边距 8。静态对比：看最后一行选中时和面板底角的关系，以及 ⌘K 菜单贴在右下角的样子。</p>
+    <div class="bar2">
+      <span class="seg" data-var><button data-v="10">现状 · 行 10 / 菜单 14</button><button data-v="14">A · 行 14 / 菜单 16<span class="rec">推荐</span></button><button data-v="18">B · 行 18 / 菜单 16（严格同心）</button></span>
+    </div>
+    <div class="scroller"><div class="stage short" tabindex="0"><div class="panel"></div></div></div>
+    <div class="note"></div>
+  </section>
+
+  <!-- ⑤ 令牌 -->
+  <section id="d5">
+    <h2>⑤ 时长、缓动、圆角收敛成一套（不含观感变化的部分可直接做）</h2>
+    <table>
+      <tr><th>用途</th><th>现状（代码里的值）</th><th>建议令牌</th></tr>
+      <tr><td>面板改高度</td><td>120 ms，三次 ease-out，8 ms 定时器步进</td><td><code>motion::FAST</code> 120 ms（保持）</td></tr>
+      <tr><td>面板改宽高（进出范围）</td><td>无动画</td><td><code>motion::BASE</code> 180 ms，同一条 ease-out</td></tr>
+      <tr><td>便签耳标 ↔ 卡片</td><td>160 ms，三次 ease-out</td><td><code>motion::BASE</code> 180 ms</td></tr>
+      <tr><td>钉图滚轮缩放</td><td>指数逼近，时间常数 35 ms</td><td>保持（直接操控，跟手优先）</td></tr>
+      <tr><td>选中底板</td><td>无（逐行换底色）</td><td>弹簧 k=260 c=30 m=0.85（约 0.2 s 到位）</td></tr>
+      <tr><td>减少动态效果</td><td>只有面板改高度检查</td><td><code>motion::enabled()</code> 一处判断，便签、钉图、底板、脉动提示都走它</td></tr>
+      <tr><td>圆角</td><td>2 / 3 / 4 / 5 / 6 / 7 / 8 / 9 / 10 / 11 / 12 / 13 / 14 / 16 / 18 / 26 共 16 种</td><td>4（角标）· 6（键帽、小按钮）· 8（按钮、输入）· 12（卡片、行）· 16（浮层菜单、提示条）· 26（面板）</td></tr>
+      <tr><td>深色浮层黑底</td><td>alpha 0.66 / 0.72 / 0.78 / 0.82 / 0.92 五种</td><td>提示类 0.78，带按钮 0.88</td></tr>
+    </table>
+  </section>
+</div>
+
+<script>
+const S = { slow: 1, reduce: false };
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const ease = t => 1 - Math.pow(1 - t, 3);
+function tween(ms, fn, done) {
+  if (S.reduce || ms <= 0) { fn(1); done && done(); return () => {}; }
+  const d = ms * S.slow, t0 = performance.now(); let raf;
+  const step = now => { const t = Math.min(1, (now - t0) / d); fn(ease(t)); if (t < 1) raf = requestAnimationFrame(step); else done && done(); };
+  raf = requestAnimationFrame(step); return () => cancelAnimationFrame(raf);
+}
+const timers = new Set();
+function later(ms, fn) { const id = setTimeout(() => { timers.delete(id); fn(); }, ms * S.slow); timers.add(id); return id; }
+function clearTimers() { timers.forEach(clearTimeout); timers.clear(); }
+function seg(el, value, on) {
+  const set = v => { $$('button', el).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v)); on(v); };
+  el.addEventListener('click', e => { const b = e.target.closest('button'); if (b) set(b.dataset.v); });
+  set(value);
+}
+const SEARCH = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.6-3.6"/></svg>';
+const row = (c, ch, t, s, hint = '打开') => `<div class="row"><div class="ic" style="background:${c}">${ch}</div><div class="t">${t}</div><div class="s">${s}</div><div class="hint">${hint} <span class="kbd">↵</span></div></div>`;
+const sbar = (q, extra = '') => `<div class="sbar">${SEARCH}${extra}<span class="q">${q}<span class="caret"></span></span></div>`;
+
+seg($('#theme'), matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', v => document.documentElement.dataset.theme = v);
+seg($('#speed'), '1', v => S.slow = +v);
+$('#reduce').addEventListener('change', e => S.reduce = e.target.checked);
+
+/* ① 选中态 */
+(() => {
+  const sec = $('#d1'), panel = $('.panel', sec), stage = $('.stage', sec), note = $('.note', sec);
+  const data = [['#0b63e5','S','Safari 浏览器','/Applications/Safari.app'],['#3a3a3c','S','Siri','Siri AI · /System/Applications/Siri AI.app'],['#1f8a3b','信','信息','Messages · /System/Applications/Messages.app'],['#d93a2f','历','日历','Calendar · /System/Applications/Calendar.app'],['#d93a2f','C','Classical Music','/Applications/Classical Music.app'],['#8944ab','O','Obsidian','/Applications/Obsidian.app'],['#e8790a','P','Postman','~/Applications/Postman.app'],['#0a7f8a','S','Slack','/Applications/Slack.app']];
+  const notes = {
+    now: '<b>现状</b>（launcher.rs:2387）：选中是每一行自己换底色，瞬间切换；鼠标停着的那一行另有一块悬停灰底（:2389）。鼠标不动、只按键盘时，屏幕上同时有蓝、灰两块底色。',
+    plate: '<b>A</b>：整个列表只有一块底板，跟着选中项滑过去（弹簧 k=260 c=30 m=0.85，位移一行约 0.2 s 到位）；连按时从当前位置和速度接着走，文字颜色立即切换。鼠标没动过就不显示悬停，动了才显示。减少动态效果时底板直接到位。',
+    soft: '<b>B</b>：同样一块滑动底板，但换成中性的半透明浅底（接近 macOS 26 Spotlight），文字不反白、右侧提示用次要色；悬停只描一圈细边。观感改动比 A 大，深色下对比度要在真机上确认。'
+  };
+  let mode = 'now', sel = 0, moved = false, plate, sp = { y: 0, v: 0, raf: 0 };
+  const rows = () => $$('.row', panel);
+  const targetY = () => rows()[sel].offsetTop;
+  function build() {
+    panel.className = 'panel mode-' + mode;
+    panel.innerHTML = sbar('sa') + `<div class="list"><div class="secn">应用程序</div>${data.map(d => row(...d)).join('')}</div>`;
+    plate = null;
+    if (mode !== 'now') { plate = document.createElement('div'); plate.className = 'plate'; $('.list', panel).prepend(plate); sp.y = targetY(); sp.v = 0; plate.style.transform = `translateY(${sp.y}px)`; }
+    rows().forEach((r, i) => {
+      r.addEventListener('mousemove', () => { if (mode === 'now') return; moved = true; rows().forEach(x => x.classList.toggle('hov', x === r)); });
+      r.addEventListener('click', () => { sel = i; paint(); });
+    });
+    $('.list', panel).addEventListener('mouseleave', () => rows().forEach(x => x.classList.remove('hov')));
+    paint(); note.innerHTML = notes[mode];
+  }
+  function paint() {
+    rows().forEach((r, i) => r.classList.toggle('on', i === sel));
+    if (!plate) return;
+    if (S.reduce) { cancelAnimationFrame(sp.raf); sp.raf = 0; sp.y = targetY(); sp.v = 0; plate.style.transform = `translateY(${sp.y}px)`; return; }
+    if (sp.raf) return;
+    let last = performance.now();
+    const step = now => {
+      const dt = Math.min(.032, (now - last) / 1000) / S.slow; last = now; const target = targetY();
+      for (let i = 0; i < 4; i++) { const a = (-260 * (sp.y - target) - 30 * sp.v) / .85; sp.v += a * dt / 4; sp.y += sp.v * dt / 4; }
+      if (Math.abs(sp.y - target) < .15 && Math.abs(sp.v) < 2) { sp.y = target; sp.v = 0; sp.raf = 0; } else sp.raf = requestAnimationFrame(step);
+      plate.style.transform = `translateY(${sp.y}px)`;
+    };
+    sp.raf = requestAnimationFrame(step);
+  }
+  function move(d) { sel = Math.max(0, Math.min(data.length - 1, sel + d)); moved = false; if (mode !== 'now') rows().forEach(x => x.classList.remove('hov')); paint(); }
+  stage.addEventListener('keydown', e => { if (e.key === 'ArrowDown') { move(1); e.preventDefault(); } if (e.key === 'ArrowUp') { move(-1); e.preventDefault(); } });
+  sec.addEventListener('click', e => { const a = e.target.closest('[data-act]')?.dataset.act; if (a === 'up') move(-1); if (a === 'down') move(1); if (a === 'burst') { move(1); setTimeout(() => move(1), 70); setTimeout(() => move(1), 140); } });
+  seg($('[data-var]', sec), 'now', v => { mode = v; cancelAnimationFrame(sp.raf); sp.raf = 0; build(); });
+})();
+
+/* ② 晚到的文件结果 */
+(() => {
+  const sec = $('#d2'), panel = $('.panel', sec), note = $('.note', sec);
+  const fast = [['sec','应用程序'],['#5e5ce6','R','Reporter','/Applications/Reporter.app'],['sec','命令'],['#0a7f8a','⌘','Report a Bug','Helmp'],['sec','网页搜索'],['#8e8e93','G','用 Google 搜索 “report”','google.com','搜索']];
+  const files = [['sec','文件'],['#0b63e5','F','report-2026.pdf','~/Documents','打开'],['#0b63e5','F','REPORT.md','~/code_hub/…/audit','打开'],['#0b63e5','F','build_report.py','~/code_hub/…/audit','打开']];
+  const html = a => a.map(d => d[0] === 'sec' ? `<div class="secn">${d[1]}</div>` : row(...d)).join('');
+  const notes = {
+    now: '<b>现状</b>：文件组按分数插进中间（engine.rs:345-360），要等到下一次每秒刷新才出现（files.rs 模块注释、launcher.rs:466-478）。面板在用户已经在看、甚至已经按了 ↓ 之后再长一次，文件组下面的行整体下移。',
+    append: '<b>A</b>：同一次查询里已经显示的行不再挪位置——晚到的组追加在末尾；Spotlight 一返回就通知面板（不等每秒刷新）；这一次长高用 180 ms、新行 160 ms 淡入。列表已超过 520 封顶时高度完全不变。',
+    reserve: '<b>B</b>：第一批结果出来时就在末尾留一行「正在搜索文件…」，面板一次长到位；文件到了把占位行换成结果（多于 1 条仍会再长一点），没有结果则这一行收掉。代价是每次查询都多一行在闪。',
+    scope: '<b>C</b>：根搜索只放立即可得的结果（最近文件、前缀缓存），末尾固定一行「在文件中搜索 ⇥」；Spotlight 的完整结果只在文件范围里出现。面板不会再长第二次，但少了「根搜索直接搜到冷门文件」。'
+  };
+  let mode = 'now', cancel = () => {};
+  const list = () => $('.list', panel);
+  function grow(ms) { const from = panel.offsetHeight; panel.style.height = 'auto'; const to = panel.offsetHeight; panel.style.height = from + 'px'; cancel(); cancel = tween(ms, e => panel.style.height = Math.round(from + (to - from) * e) + 'px'); }
+  function select(i) { $$('.row', panel).forEach((r, k) => r.classList.toggle('on', k === i)); }
+  function play(pressDown) {
+    clearTimers(); cancel(); panel.className = 'panel mode-now'; panel.style.height = '53px';
+    panel.innerHTML = sbar('report') + '<div class="list"></div>'; list().style.display = 'none';
+    later(15, () => {
+      list().style.display = ''; let extra = '';
+      if (mode === 'reserve') extra = `<div class="secn" data-ph>文件</div><div class="row" data-ph><div class="ic" style="background:var(--key)"></div><div class="s">正在搜索文件…</div></div>`;
+      if (mode === 'scope') extra = `<div class="secn">文件</div>${row('#0b63e5', 'F', '在文件中搜索 “report”', '进入文件范围', '进入').replace('↵', '⇥')}`;
+      list().innerHTML = html(fast) + extra; select(0); grow(120);
+      if (pressDown) later(500, () => select(1));
+    });
+    if (mode === 'scope') return;
+    const arrive = mode === 'now' ? 2000 : 1400;
+    later(arrive, () => {
+      const keep = $$('.row', panel).findIndex(r => r.classList.contains('on')), keptEl = $$('.row', panel)[keep];
+      if (mode === 'now') { const at = $$('.secn', panel)[1]; at.insertAdjacentHTML('beforebegin', html(files)); }
+      else if (mode === 'reserve') { $$('[data-ph]', panel).forEach(e => e.remove()); list().insertAdjacentHTML('beforeend', html(files)); }
+      else { list().insertAdjacentHTML('beforeend', `<div class="fadein" style="--fi:${160 * S.slow}ms">${html(files)}</div>`); }
+      $$('.row', panel).forEach(r => r.classList.toggle('on', r === keptEl));
+      grow(mode === 'now' ? 120 : 180);
+    });
+  }
+  sec.addEventListener('click', e => { const a = e.target.closest('[data-act]')?.dataset.act; if (a === 'play') play(false); if (a === 'playdown') play(true); });
+  seg($('[data-var]', sec), 'now', v => { mode = v; note.innerHTML = notes[v]; play(false); });
+})();
+
+/* ③ 进出范围 */
+(() => {
+  const sec = $('#d3'), panel = $('.panel', sec), note = $('.note', sec);
+  const notes = {
+    now: '<b>现状</b>（launcher.rs:1062）：只有根搜索内部改高度才有动画；进出范围时宽 600↔720、高 ↔520 一帧到位，搜索图标和文字向左跳 60 pt，字号 22↔20（:2983）同时变。',
+    morph: '<b>A</b>：宽高用同一条 ease-out、180 ms 一起变，顶边和水平中心不动；范围标签从搜索图标右边展开把文字推开；字号保持 22 不变；旧列表 80 ms 淡出、新内容延后 40 ms 淡入。中途反向时从当前尺寸折返。',
+    wide: '<b>B</b>：根搜索也改成 720 宽，进出范围只有高度变化（120 ms），搜索图标和文字的位置完全不动。实现最简单，但空输入时的胶囊会从 600 变成 720，更宽更扁。'
+  };
+  let mode = 'now', inScope = false, cancel = () => {}, size = { w: 600, h: 0 };
+  const rootBody = `<div class="list"><div class="secn">命令</div>${row('#e8790a', '剪', '剪贴板历史', 'Helmp', '打开')}${row('#5e5ce6', '译', '翻译', 'Helmp')}${row('#1f8a3b', '签', '便签', 'Helmp')}</div>`;
+  const scopeBody = `<div class="split"><div class="left"><div class="secn">今天 · 3</div>${row('#8e8e93', 'T', 'cargo test --release', '', '粘贴')}${row('#8e8e93', 'T', 'design/motion-review', '')}${row('#8e8e93', 'T', '0x0b63e5', '')}</div><div class="right"><div class="card">cargo test --release</div><p class="sub" style="margin-top:14px">来源　终端<br>复制于　20:41</p></div></div><div class="foot"><b>Helmp</b><span style="color:var(--muted)">› 剪贴板</span><span style="margin-left:auto">粘贴 <span class="kbd">↵</span></span><span>操作 <span class="kbd">⌘K</span></span></div>`;
+  function content() {
+    const rootW = mode === 'wide' ? 720 : 600, keepFont = mode !== 'now';
+    const chip = inScope ? '<span class="chip">剪贴板</span>' : '';
+    panel.innerHTML = `<div class="sbar">${SEARCH}${chip}<span class="q ${inScope && !keepFont ? 'small' : ''}">${inScope ? '' : 'j'}<span class="caret"></span></span></div><div class="body">${inScope ? scopeBody : rootBody}</div>`;
+    $$('.row', panel)[0].classList.add('on');
+    return { w: inScope ? 720 : rootW, h: inScope ? 520 : null };
+  }
+  function apply(first) {
+    cancel(); panel.className = 'panel mode-now';
+    const from = { w: panel.offsetWidth, h: panel.offsetHeight }, t = content();
+    panel.style.width = t.w + 'px'; panel.style.height = 'auto'; const to = { w: t.w, h: t.h ?? panel.offsetHeight };
+    if (first || mode === 'now') { panel.style.height = to.h + 'px'; return; }
+    panel.style.width = from.w + 'px'; panel.style.height = from.h + 'px';
+    const body = $('.body', panel), chip = $('.chip', panel);
+    if (mode === 'morph' && !S.reduce) {
+      body.style.opacity = 0; body.style.transition = `opacity ${140 * S.slow}ms ease-out ${40 * S.slow}ms`; requestAnimationFrame(() => body.style.opacity = 1);
+      if (chip) { const cw = chip.offsetWidth; chip.style.maxWidth = '0px'; chip.style.padding = '0'; chip.style.transition = `max-width ${180 * S.slow}ms cubic-bezier(.215,.61,.355,1), padding ${180 * S.slow}ms`; requestAnimationFrame(() => { chip.style.maxWidth = cw + 'px'; chip.style.padding = ''; }); }
+    }
+    cancel = tween(mode === 'morph' ? 180 : 120, e => { panel.style.width = Math.round(from.w + (to.w - from.w) * e) + 'px'; panel.style.height = Math.round(from.h + (to.h - from.h) * e) + 'px'; });
+  }
+  sec.addEventListener('click', e => { if (e.target.closest('[data-act="toggle"]')) { inScope = !inScope; apply(false); } });
+  seg($('[data-var]', sec), 'now', v => { mode = v; inScope = false; note.innerHTML = notes[v]; apply(true); });
+})();
+
+/* ④ 圆角 */
+(() => {
+  const sec = $('#d4'), panel = $('.panel', sec), note = $('.note', sec);
+  const notes = {
+    10: '<b>现状</b>：行 10（launcher.rs:2386）、⌘K 菜单 14（:2939）、菜单行 7。行离面板边 8，面板角 26：同心应是 18，现在内角明显比外角「方」。',
+    14: '<b>A</b>：行 14、菜单 16、菜单行 10。比现状圆、和 26 的外角更接近，但 40 高的行不至于变成胶囊；两行相邻选中 / 悬停时缝隙也不突兀。',
+    18: '<b>B</b>：严格同心——行 18（= 26 − 8）、菜单 16、菜单行 10。底角最协调，但 40 高的行接近胶囊形，短标题时偏「药丸」。'
+  };
+  seg($('[data-var]', sec), '10', v => {
+    panel.className = 'panel mode-now'; panel.style.setProperty('--rr', v + 'px'); panel.style.setProperty('--mr', (v === '10' ? 14 : 16) + 'px'); panel.style.setProperty('--mir', (v === '10' ? 7 : 10) + 'px');
+    panel.innerHTML = sbar('sa') + `<div class="list"><div class="secn">应用程序</div>${row('#0b63e5', 'S', 'Safari 浏览器', '/Applications/Safari.app')}${row('#3a3a3c', 'S', 'Siri', '/System/Applications/Siri AI.app')}${row('#1f8a3b', '信', '信息', 'Messages')}${row('#d93a2f', '历', '日历', 'Calendar · /System/Applications/Calendar.app')}${row('#8944ab', 'O', 'Obsidian', '/Applications/Obsidian.app')}${row('#0a7f8a', 'S', 'Slack', '/Applications/Slack.app')}</div><div class="menu"><div class="mt">Slack</div><div class="mo">打开</div><div>在访达中显示</div><div>复制路径</div></div>`;
+    $$('.row', panel)[5].classList.add('on'); note.innerHTML = notes[v];
+  });
+})();
+</script>
+</body>
+</html>

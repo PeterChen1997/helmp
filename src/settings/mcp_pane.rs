@@ -936,7 +936,7 @@ impl McpPane {
             .px(px(14.))
             .py(px(6.))
             .cursor_pointer()
-            .when(open, |el| el.bg(pal.accent.opacity(0.08)))
+            .when(open, |el| el.bg(pal.accent.opacity(crate::style::SELECTION_TINT)))
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.selected = (this.selected.as_deref() != Some(key.as_str())).then(|| key.clone());
                 this.confirm_delete = None;

@@ -542,20 +542,25 @@ impl HotkeyRecorder {
             for cap in held {
                 field = field.child(keycap(cap, pal));
             }
-            field = field.child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(pal.accent)
-                    .whitespace_nowrap()
-                    .child(waiting)
+            let waiting = div()
+                .text_size(px(12.))
+                .text_color(pal.accent)
+                .whitespace_nowrap()
+                .child(waiting);
+            // 系统开了「减少动态效果」：提示常亮，不脉动。
+            field = field.child(if crate::motion::enabled() {
+                waiting
                     .with_animation(
                         "hotkey-waiting",
                         Animation::new(Duration::from_millis(1100))
                             .repeat()
                             .with_easing(pulsating_between(0.3, 1.0)),
                         |el, delta| el.opacity(delta),
-                    ),
-            );
+                    )
+                    .into_any_element()
+            } else {
+                waiting.into_any_element()
+            });
         } else {
             match value.as_deref() {
                 Some(value) => {
