@@ -6,6 +6,24 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Pressing ⌘V no longer pastes something other than what you just copied. Opening the launcher used to send a ⌘C to apps that don't expose their selection (Chrome, Electron apps) so Translate could pick it up later; when the app was slow to respond, that copy replaced your clipboard for good. Opening the launcher no longer touches the clipboard, and the Translate shortcut restores it even when the app responds late.
+
+### Changed
+
+- In Chrome and Electron apps, opening the launcher first and then typing `fy ` no longer fills in the selected text. Use the Translate shortcut (<kbd>⌥⇧T</kbd> by default) for that.
+
+### 简体中文
+
+#### 修复
+
+- ⌘V 贴出来的不再是别的内容。以前每次唤起启动器，都会向读不到选中文字的 App（Chrome、Electron 应用等）发一次 ⌘C，留给翻译用；App 反应慢时，你刚复制的内容就被换掉、不再还原。现在唤起启动器不碰剪贴板；翻译快捷键取词时，App 反应慢也会还原。
+
+#### 改动
+
+- 在 Chrome 和 Electron 应用里，先唤起启动器再输入 `fy `，不再自动带入选中的文字。要带入请用翻译快捷键（默认 <kbd>⌥⇧T</kbd>）。
+
 ## [0.4.34] - 2026-12-12
 
 ### Changed
