@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.35] - 2026-12-14
+
 ### Fixed
 
 - Pressing ⌘V no longer pastes something other than what you just copied. Opening the launcher used to send a ⌘C to apps that don't expose their selection (Chrome, Electron apps) so Translate could pick it up later; when the app was slow to respond, that copy replaced your clipboard for good. Opening the launcher no longer touches the clipboard, and the Translate shortcut restores it even when the app responds late.
@@ -812,7 +814,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.34...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.35...HEAD
+[0.4.35]: https://github.com/PeterChen1997/helmp/compare/v0.4.34...v0.4.35
 [0.4.34]: https://github.com/PeterChen1997/helmp/compare/v0.4.33...v0.4.34
 [0.4.33]: https://github.com/PeterChen1997/helmp/compare/v0.4.32...v0.4.33
 [0.4.32]: https://github.com/PeterChen1997/helmp/compare/v0.4.31...v0.4.32
