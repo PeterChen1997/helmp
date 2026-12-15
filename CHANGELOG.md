@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.36] - 2026-12-15
+
 ### Added
 
 - Plugins can mark a scheduled task or a theme `"hidden": true` to keep a surprise (a birthday note, a birthday theme) out of Settings. Hidden tasks still run, and hidden themes still switch on by date and show up in Settings › Appearance on their day.
@@ -834,7 +836,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.35...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.36...HEAD
+[0.4.36]: https://github.com/PeterChen1997/helmp/compare/v0.4.35...v0.4.36
 [0.4.35]: https://github.com/PeterChen1997/helmp/compare/v0.4.34...v0.4.35
 [0.4.34]: https://github.com/PeterChen1997/helmp/compare/v0.4.33...v0.4.34
 [0.4.33]: https://github.com/PeterChen1997/helmp/compare/v0.4.32...v0.4.33
