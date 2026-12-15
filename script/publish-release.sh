@@ -12,6 +12,7 @@
 #
 # 七牛的 key：
 #   helmp/releases/<版本>/Helmp-<版本>.zip|dmg   安装包（按版本分目录，不覆盖旧版本）
+#   helmp/releases/latest/Helmp.dmg              最新版 dmg 的固定地址（每版覆盖）：落地页的七牛备用下载
 #   helmp/releases/<版本>.json                   这一版的清单快照
 #   helmp/releases/latest.json                   更新源（Helmp 读的就是它）
 # 先传安装包、最后传 latest.json：客户端不会读到指向还不存在的文件的清单。
@@ -112,6 +113,7 @@ echo "    $snapshot"
 uploads=(
   "${KEY_PREFIX}${release_dir}/Helmp-$version.zip=$zip"
   "${KEY_PREFIX}${release_dir}/Helmp-$version.dmg=$dmg"
+  "${KEY_PREFIX}releases/latest/Helmp.dmg=$dmg"
   "${KEY_PREFIX}releases/$version.json=$snapshot"
   "${KEY_PREFIX}releases/latest.json=$latest"
 )
@@ -119,8 +121,8 @@ for entry in "${uploads[@]}"; do
   key="${entry%%=*}"
   [[ "$key" == helmp/?* && "$key" != *..* ]] || fail "不安全的 key：$key"
 done
-# 安装包和快照按版本分 key、从不覆盖，只有 latest.json 需要刷新 CDN。
-refresh_url="${CDN}${KEY_PREFIX}releases/latest.json"
+# 安装包和快照按版本分 key、从不覆盖，只有每版覆盖的 latest.json 和固定地址的 dmg 需要刷新 CDN。
+refresh_urls=("${CDN}${KEY_PREFIX}releases/latest.json" "${CDN}${KEY_PREFIX}releases/latest/Helmp.dmg")
 gh_assets=("$zip" "$dmg" "$latest")
 
 if [[ $mode == generate ]]; then
@@ -133,7 +135,7 @@ for entry in "${uploads[@]}"; do
   echo "    ${entry%%=*}  ←  ${entry#*=}"
 done
 echo "==> 将刷新的 URL："
-echo "    $refresh_url"
+printf '    %s\n' "${refresh_urls[@]}"
 echo "==> 将附加到 GitHub Release ${tag}（${REPO}）："
 for file in "${gh_assets[@]}"; do
   echo "    $(basename "$file")"
@@ -157,7 +159,7 @@ done
 echo "==> 刷新 CDN..."
 refresh_list="$(mktemp -t helmp-refresh)"
 trap 'rm -f "$refresh_list"' EXIT
-echo "$refresh_url" > "$refresh_list"
+printf '%s\n' "${refresh_urls[@]}" > "$refresh_list"
 "$QSHELL" cdnrefresh -i "$refresh_list"
 
 echo "==> GitHub Release $tag..."
@@ -171,4 +173,4 @@ fi
 gh release upload "$tag" "$zip" "$dmg" --repo "$REPO" --clobber
 gh release upload "$tag" "$latest" --repo "$REPO" --clobber
 
-echo "==> 完成：$refresh_url"
+echo "==> 完成：${refresh_urls[0]}"

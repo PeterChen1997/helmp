@@ -479,6 +479,14 @@ html[data-lang="zh"] .hero h1 {
   margin-top: 32px;
 }
 
+/* GitHub 下载按钮下面的七牛备用下载 */
+.mirror {
+  margin: 14px 0 0;
+  color: var(--ink-2);
+  font-size: 14px;
+  text-align: center;
+}
+
 .facts {
   display: flex;
   flex-wrap: wrap;
