@@ -52,8 +52,10 @@ Besides the public Plugin Center, Helmp can browse and install from **custom plu
 ### Add a source
 
 - **Settings › Plugins › Plugin Sources › Add Source**: a name, the URL, and optionally an auth header name and a token.
-- **Terminal**: `helmp plugins source add <name> <url> [--header <name>] [--token-stdin]`, for example `printf 'Bearer …' | helmp plugins source add Team https://plugins.example.com/team/ --token-stdin`. `helmp plugins source list` shows the sources (never the token); `helmp plugins source remove <name>` removes one and its token.
+- **Terminal**: `helmp plugins source add <name> <url> [--header <name>] [--token-stdin] [--trust]`, for example `printf 'Bearer …' | helmp plugins source add Team https://plugins.example.com/team/ --token-stdin`. `helmp plugins source list` shows the sources (never the token); `helmp plugins source remove <name>` removes one and its token.
 - **Link**: `helmp://add-plugin-source?url=<url>&name=<name>` opens Settings with the form filled in. Nothing is added until you click **Add**, and links can't carry a token: a link with any other parameter is ignored.
+
+**Trust its updates**: turn this on in Settings by opening the source, or add the source with `--trust`. By default, a plugin that runs code (scripts, scheduled tasks, MCP servers) goes back to needing your review whenever an update changes its files. Plugins from a trusted source stay on after automatic updates instead. An update that asks for new permissions still waits for your review. Only trust a source you maintain yourself or fully trust.
 
 The URL must use `https` (plain `http` is only accepted for `localhost` / `127.0.0.1`, for testing) and can't contain a user name, password, query or fragment.
 

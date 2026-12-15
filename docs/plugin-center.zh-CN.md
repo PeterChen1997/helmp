@@ -52,8 +52,10 @@
 ### 添加插件源
 
 - **设置 › 插件 › 插件源 › 添加插件源**：填名字、地址，需要的话再填鉴权请求头名和令牌。
-- **终端**：`helmp plugins source add <名字> <地址> [--header <请求头名>] [--token-stdin]`，例如 `printf 'Bearer …' | helmp plugins source add Team https://plugins.example.com/team/ --token-stdin`。`helmp plugins source list` 列出插件源（从不打印令牌）；`helmp plugins source remove <名字>` 删除插件源和它的令牌。
+- **终端**：`helmp plugins source add <名字> <地址> [--header <请求头名>] [--token-stdin] [--trust]`，例如 `printf 'Bearer …' | helmp plugins source add Team https://plugins.example.com/team/ --token-stdin`。`helmp plugins source list` 列出插件源（从不打印令牌）；`helmp plugins source remove <名字>` 删除插件源和它的令牌。
 - **链接**：`helmp://add-plugin-source?url=<地址>&name=<名字>` 打开设置并预填表单。你点「添加」之前什么都不会加；链接里也不能带令牌，带了其他任何参数的链接都不认。
+
+**信任它的更新**：在设置里点开插件源打开这个开关，或添加时带 `--trust`。会运行代码的插件（脚本、定时任务、MCP 服务器）每次更新换了文件，默认都要你回设置里重新确认；信任的源不用，自动更新后照常启用。新版本多要了权限仍然要确认。只给你自己维护、或完全信得过的源打开。
 
 地址必须是 `https`（只有 `localhost` / `127.0.0.1` 可以用 `http`，测试用），不能带用户名、密码、查询参数或片段。
 

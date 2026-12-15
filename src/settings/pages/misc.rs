@@ -552,6 +552,7 @@ impl SettingsView {
             ));
 
         let live = active.as_ref().filter(|active| active.dated).map(|active| active.theme.key.clone());
+        let listed = theme::listed(&themes, live.as_deref(), selected.as_deref());
         let mut cards = div().flex().flex_wrap().gap(px(10.)).p(px(10.));
         cards = cards.child(self.theme_card(
             "default".into(),
@@ -565,7 +566,7 @@ impl SettingsView {
             pal,
             cx,
         ));
-        for theme in &themes {
+        for theme in &listed {
             let mut subtitle = theme.plugin_name.clone();
             if let Some(range) = theme.dates.first() {
                 subtitle = format!("{subtitle} · {}", range.describe());
@@ -588,7 +589,7 @@ impl SettingsView {
         }
         page = page.child(widgets::group(vec![cards.into_any_element()], pal));
 
-        if themes.iter().any(|theme| !theme.dates.is_empty()) {
+        if listed.iter().any(|theme| !theme.dates.is_empty()) {
             page = page.child(widgets::group(
                 vec![
                     widgets::row(
@@ -620,7 +621,7 @@ impl SettingsView {
             ));
         }
         page.child(widgets::help_text(
-            if themes.is_empty() {
+            if listed.is_empty() {
                 tr(
                     "影响启动器面板、设置窗口与引导窗口。跟随系统时随「系统设置 › 外观」自动切换。安装提供主题的插件后，可以在这里选择。",
                     "Applies to the launcher panel, Settings and the welcome window. Auto follows System Settings › Appearance. Themes from plugins you install show up here.",

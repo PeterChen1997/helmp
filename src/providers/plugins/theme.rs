@@ -393,6 +393,8 @@ pub struct Available {
     pub image_light: Option<PathBuf>,
     pub image_dark: Option<PathBuf>,
     pub dates: Vec<DateRange>,
+    /// 清单里标了 `hidden`：不在外观设置里列出（生效那天除外）。
+    pub hidden: bool,
 }
 
 impl Available {
@@ -450,10 +452,20 @@ pub fn available(config: &Config, entries: &[Entry]) -> Vec<Available> {
                     .iter()
                     .filter_map(|dates| DateRange::parse(dates).ok())
                     .collect(),
+                hidden: spec.hidden,
             });
         }
     }
     out
+}
+
+/// 外观设置里列出的主题：标了 hidden 的（生日这类惊喜）不提前露面，只在它今天生效（`live`）
+/// 或已经被选中时列出。
+pub fn listed<'a>(themes: &'a [Available], live: Option<&str>, selected: Option<&str>) -> Vec<&'a Available> {
+    themes
+        .iter()
+        .filter(|theme| !theme.hidden || live == Some(theme.key.as_str()) || selected == Some(theme.key.as_str()))
+        .collect()
 }
 
 /// 今天在日期内的主题（不管用户有没有关掉按日期切换）：返回它和这一段的最后一天。
@@ -964,6 +976,7 @@ mod tests {
             dark,
             image_light: None,
             image_dark: None,
+            hidden: false,
             dates: dates
                 .iter()
                 .map(|(from, to)| range(from, Some(to)).unwrap())
@@ -1062,6 +1075,34 @@ mod tests {
     }
 
     #[test]
+    fn a_hidden_theme_stays_out_of_settings_until_its_day() {
+        // 生日主题标了 hidden：装插件、翻外观设置时看不到（不剧透），到那天生效了才列出来；
+        // 已经被选中的照常列出，免得用户找不到自己正在用的主题。清单里的 hidden 要能解析。
+        let surprise = Available {
+            hidden: true,
+            ..theme("com.example.a/birthday", &[("12-22", "12-22")])
+        };
+        let plain = theme("com.example.a/winter", &[]);
+        let all = [plain, surprise];
+        let keys = |live, selected| -> Vec<String> {
+            listed(&all, live, selected).iter().map(|theme| theme.key.clone()).collect()
+        };
+        assert_eq!(keys(None, None), ["com.example.a/winter"]);
+        assert_eq!(keys(Some("com.example.a/birthday"), None).len(), 2);
+        assert_eq!(keys(None, Some("com.example.a/birthday")).len(), 2);
+
+        let text = format!(
+            r#"{{"schemaVersion": 1, "id": "com.example.themes", "name": "Themes", "version": "1.0.0",
+                "author": "Example", "themes": [{{"id": "b", "name": "B", "light": {LIGHT}, "dark": {DARK},
+                "dates": [{{"from": "12-22"}}], "hidden": true}}],
+                "schedules": [{{"id": "s", "date": "12-22", "hidden": true, "script": {{"path": "a.sh"}}}}]}}"#
+        );
+        let manifest = manifest::parse(&text, None).unwrap_or_else(|errors| panic!("{errors:?}"));
+        assert!(manifest.themes[0].hidden);
+        assert!(manifest.schedules[0].hidden);
+    }
+
+        #[test]
     fn only_enabled_plugins_provide_themes() {
         // 走真正的插件列表：插件停用后它的主题不再可选，当前主题回到默认。
         let text = format!(

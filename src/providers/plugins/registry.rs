@@ -202,6 +202,25 @@ pub fn set_enabled(config: &mut Config, entry: &Entry, on: bool) {
     }
 }
 
+/// 从用户信任的源更新后：已启用的插件只换了内容（确认键里除内容指纹外一样），就把新指纹记为已确认，照常启用。
+/// 权限变了不动，照旧待确认。返回是否记下了。
+pub fn accept_trusted_update(config: &mut Config, entry: &Entry) -> bool {
+    let Some(plugin) = entry.plugin() else { return false };
+    let Some(settings) = config.plugins.get_mut(&entry.id) else { return false };
+    if settings.enabled != Some(true) {
+        return false;
+    }
+    let keys = plugin.permissions.keys();
+    let without_code = |keys: &[String]| -> Vec<String> {
+        keys.iter().filter(|key| !key.starts_with("code:")).cloned().collect()
+    };
+    if settings.consent == keys || without_code(&settings.consent) != without_code(&keys) {
+        return false;
+    }
+    settings.consent = keys;
+    true
+}
+
 pub fn user_dir() -> Result<PathBuf> {
     let dir = crate::paths::data_dir()?.join("plugins");
     std::fs::create_dir_all(&dir)
@@ -510,6 +529,24 @@ mod tests {
         // 指纹被删掉或改坏，确认键对不上，同样回到待确认。
         std::fs::remove_file(root.join("script").join(CODE_STAMP)).unwrap();
         assert_eq!(user_entry(&root.join("script")).state(&config), State::NeedsConsent);
+
+        // 用户信任的源：已启用的插件只换了脚本，更新后照常启用（自己维护的源，改了插件不用每次让对方去设置里确认）。
+        let entry = install("script", script, "echo one\n");
+        set_enabled(&mut config, &entry, true);
+        let changed = install("script", script, "echo two\n");
+        assert!(accept_trusted_update(&mut config, &changed));
+        assert_eq!(changed.state(&config), State::Enabled);
+        // 权限变了，信任也不代为确认：照旧待确认。
+        let wider = install(
+            "script",
+            r#"{"type":"http","method":"GET","url":"https://b.example.com/"}"#,
+            "echo two\n",
+        );
+        assert!(!accept_trusted_update(&mut config, &wider));
+        assert_eq!(wider.state(&config), State::NeedsConsent);
+        // 用户停用的插件，更新不会把它打开。
+        set_enabled(&mut config, &changed, false);
+        assert!(!accept_trusted_update(&mut config, &install("script", script, "echo three\n")));
 
         let open = r#"{"type":"open","url":"https://example.com"}"#;
         let mut config = Config::default();

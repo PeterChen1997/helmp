@@ -298,6 +298,9 @@ pub struct Record {
     pub error: String,
     /// 这次发了通知。
     pub notified: bool,
+    /// 因为没有通知权限没发出去的通知：当天拿到权限后补发（见 `deliver_unsent`），不重跑脚本。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unsent: Option<Notice>,
 }
 
 impl Record {
@@ -501,7 +504,18 @@ fn run_job(job: &Job, pgid: &Arc<Mutex<Option<i32>>>, stopped: &AtomicBool) -> R
                 "脚本请求发通知，但插件没有在 permissions 里声明 \"notifications\"",
                 "The script asked for a notification, but the plugin doesn't declare \"notifications\" in permissions"
             ))),
-            Ok(Some(notice)) => notify::send(&notice).map(|()| record.notified = true),
+            Ok(Some(notice)) => match notify::send(&notice) {
+                Ok(()) => {
+                    record.notified = true;
+                    Ok(())
+                }
+                Err(err) => {
+                    if notify::last_status() != Some(notify::Status::Authorized) {
+                        record.unsent = Some(notice);
+                    }
+                    Err(err)
+                }
+            },
             Ok(None) => Ok(()),
             Err(err) => Err(err),
         }
@@ -561,7 +575,49 @@ fn spawn(job: Job, done: impl FnOnce(Finished) + Send + 'static) {
     }
 }
 
-/// 检查一次：叫停不再允许运行的任务，启动到点的任务。返回这次启动的任务（`<插件 id>/<任务 id>`）。
+/// 今天因为没权限没发出去、插件和任务仍然启用着的通知（`<插件 id>/<任务 id>`）。
+fn unsent_today(records: &BTreeMap<String, Record>, today: &str, allowed: &BTreeSet<String>) -> Vec<String> {
+    records
+        .iter()
+        .filter(|(key, record)| record.unsent.is_some() && record.day == today && allowed.contains(*key))
+        .map(|(key, _)| key.clone())
+        .collect()
+}
+
+/// 补发今天没权限时没发出去的通知（用户刚在授权框或系统设置里允许了）。过了当天就不补：
+/// 生日祝福第二天才到反而奇怪。只查授权状态、不弹框。
+fn deliver_unsent(allowed: &BTreeSet<String>) {
+    let today = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let keys = unsent_today(&records(), &today, allowed);
+    if keys.is_empty() || notify::refresh_status() != Some(notify::Status::Authorized) {
+        return;
+    }
+    for key in keys {
+        let Some(mut record) = records().get(&key).cloned() else {
+            continue;
+        };
+        let Some(notice) = record.unsent.take() else {
+            continue;
+        };
+        match notify::send(&notice) {
+            Ok(()) => {
+                record.ok = true;
+                record.notified = true;
+                record.error.clear();
+            }
+            // 有权限还发不出去不是权限问题：不再补，免得每一拍都重试。
+            Err(err) => record.error = format!("{err:#}").replace('\n', " ").chars().take(300).collect(),
+        }
+        save_record(&key, record);
+    }
+}
+
+/// 让调度循环马上检查一次（比如刚拿到通知权限）。
+pub fn wake() {
+    WAKE.notify();
+}
+
+/// 检查一次：叫停不再允许运行的任务，补发今天没权限时没发出去的通知，启动到点的任务。返回这次启动的任务（`<插件 id>/<任务 id>`）。
 pub fn tick(now: DateTime<Utc>, done: &(impl Fn(Finished) + Clone + Send + 'static)) -> Vec<String> {
     let config = crate::config::get();
     let jobs = jobs(&config);
@@ -574,6 +630,7 @@ pub fn tick(now: DateTime<Utc>, done: &(impl Fn(Finished) + Clone + Send + 'stat
     if QUITTING.load(Ordering::SeqCst) {
         return Vec::new();
     }
+    deliver_unsent(&allowed);
     let minute = minute();
     let mut started = Vec::new();
     for job in jobs {
@@ -981,5 +1038,50 @@ mod tests {
             !alive
         });
         assert!(gone, "子进程 {child} 还活着");
+    }
+
+    #[test]
+    fn a_notice_blocked_by_permission_is_sent_later_that_day_without_rerunning() {
+        // 第一次通知时系统授权框没人点：用户允许之后，当天的生日祝福还得补发；
+        // 但脚本不重跑（记录仍算今天跑过），过了当天、或插件 / 任务已被停用就不补。
+        let notice = Notice {
+            title: "生日快乐".into(),
+            body: String::new(),
+            url: None,
+        };
+        let blocked = |day: &str| Record {
+            last_run_ms: 1,
+            day: day.into(),
+            ok: false,
+            error: "no permission".into(),
+            notified: false,
+            unsent: Some(notice.clone()),
+        };
+        let records = BTreeMap::from([
+            ("a/today".to_string(), blocked("2026-12-15")),
+            ("a/yesterday".to_string(), blocked("2026-12-14")),
+            ("a/off".to_string(), blocked("2026-12-15")),
+            (
+                "a/failed-otherwise".to_string(),
+                Record {
+                    unsent: None,
+                    ..blocked("2026-12-15")
+                },
+            ),
+        ]);
+        let allowed: BTreeSet<String> = ["a/today", "a/yesterday", "a/failed-otherwise"]
+            .map(String::from)
+            .into();
+        assert_eq!(unsent_today(&records, "2026-12-15", &allowed), vec!["a/today".to_string()]);
+
+        let trigger = trigger(r#"{"id": "birthday", "date": "12-15", "script": {"path": "a.sh"}}"#);
+        let last = records["a/today"].last();
+        assert!(!due(&trigger, last.as_ref(), shanghai(2026, 12, 15, 18, 0)));
+
+        // 存进 plugin-schedules.json 再读回来，补发的内容还在；旧文件没有这个字段也能读。
+        let text = serde_json::to_string(&records["a/today"]).unwrap();
+        assert_eq!(serde_json::from_str::<Record>(&text).unwrap(), records["a/today"]);
+        let old: Record = serde_json::from_str(r#"{"last_run_ms": 1, "day": "2026-12-15", "ok": true}"#).unwrap();
+        assert_eq!(old.unsent, None);
     }
 }

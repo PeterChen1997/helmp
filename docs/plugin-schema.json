@@ -123,6 +123,11 @@
               "to": { "type": "string", "pattern": "^([0-9]{4}-)?[0-9]{2}-[0-9]{2}$", "description": "Defaults to from." }
             }
           }
+        },
+        "hidden": {
+          "description": "Keep the theme out of Settings › Appearance until it's on (for a surprise). It still switches on by date.",
+          "type": "boolean",
+          "default": false
         }
       }
     },
@@ -149,6 +154,7 @@
         "everyMinutes": { "description": "Run every N minutes.", "type": "integer", "minimum": 5, "maximum": 10080 },
         "at": { "description": "Local time of day, 24-hour HH:MM. Alone: every day. With date: that day at this time.", "type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$" },
         "date": { "description": "MM-DD (every year) or YYYY-MM-DD (that day only). A yearly 02-29 runs on Feb 28 in common years.", "type": "string", "pattern": "^([0-9]{4}-)?[0-9]{2}-[0-9]{2}$" },
+        "hidden": { "description": "Don't list the task in Settings › Plugins (for a surprise). It still runs.", "type": "boolean", "default": false },
         "script": {
           "type": "object",
           "additionalProperties": false,

@@ -27,8 +27,9 @@
 //! helmp plugins uninstall <id> [--delete-data]
 //!                               卸载从插件中心 / 插件源装的插件；--delete-data 一并删掉它的数据目录
 //! helmp plugins source list     列出插件源：名字 \t 地址 \t 鉴权请求头 \t 令牌是否已存（从不打印令牌）
-//! helmp plugins source add <名字> <地址> [--header <请求头名>] [--token-stdin]
-//!                               添加自定义插件源；--token-stdin 从标准输入读令牌存进钥匙串
+//! helmp plugins source add <名字> <地址> [--header <请求头名>] [--token-stdin] [--trust]
+//!                               添加自定义插件源；--token-stdin 从标准输入读令牌存进钥匙串；
+//!                               --trust 信任它的更新（换了脚本或内容不用再确认，权限变了仍要确认）
 //! helmp plugins source remove <名字>
 //!                               删除插件源和它的令牌（已装的插件留着）
 //! helmp plugins schedules [list] 列出已启用插件的定时任务：插件 id/任务 id \t 触发 \t 上次运行 \t 结果
@@ -465,8 +466,8 @@ fn plugins_schedules(args: &[String]) -> Result<()> {
 fn plugins_source(args: &[String]) -> Result<()> {
     use crate::providers::plugins::{center, sources};
     let usage = tr(
-        "用法：helmp plugins source list | add <名字> <地址> [--header <请求头名>] [--token-stdin] | remove <名字>",
-        "Usage: helmp plugins source list | add <name> <url> [--header <name>] [--token-stdin] | remove <name>",
+        "用法：helmp plugins source list | add <名字> <地址> [--header <请求头名>] [--token-stdin] [--trust] | remove <名字>",
+        "Usage: helmp plugins source list | add <name> <url> [--header <name>] [--token-stdin] [--trust] | remove <name>",
     );
     match args.first().map(String::as_str) {
         None | Some("list") => {
@@ -491,9 +492,10 @@ fn plugins_source(args: &[String]) -> Result<()> {
         }
         Some("add") => {
             let token_stdin = args.iter().any(|arg| arg == "--token-stdin");
+            let trust = args.iter().any(|arg| arg == "--trust");
             let rest: Vec<String> = args[1..]
                 .iter()
-                .filter(|arg| *arg != "--token-stdin")
+                .filter(|arg| *arg != "--token-stdin" && *arg != "--trust")
                 .cloned()
                 .collect();
             let (header, rest) = take_option(&rest, "--header").context(usage)?;
@@ -520,6 +522,7 @@ fn plugins_source(args: &[String]) -> Result<()> {
                     name: name.clone(),
                     url: url.clone(),
                     auth_header: header,
+                    trust_updates: trust,
                 },
                 token.as_deref(),
                 "cli",
@@ -537,6 +540,15 @@ fn plugins_source(args: &[String]) -> Result<()> {
                 println!(
                     "{}",
                     tr("令牌已存入钥匙串。", "The token is saved in the Keychain.")
+                );
+            }
+            if source.trust_updates {
+                println!(
+                    "{}",
+                    tr(
+                        "已信任它的更新：插件换了脚本或内容不用再确认，权限变了仍要确认。",
+                        "Its updates are trusted: changed scripts or content don't need a review; changed permissions still do."
+                    )
                 );
             }
             Ok(())

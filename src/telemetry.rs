@@ -329,6 +329,11 @@ pub fn plugin_installed(custom: bool, update: bool) {
     );
 }
 
+/// 从信任的插件源更新的插件只换了内容，没让用户再确认、照常启用。不发插件 id 和地址。
+pub fn plugin_trusted_update() {
+    track("plugin_trusted_update", json!({}));
+}
+
 /// 一次插件更新检查有了结果（有插件更新了或失败了；什么都没变时不发）。`trigger` 是 `scheduled` / `manual`。
 /// 不发插件 id、版本和地址。
 pub fn plugin_autoupdate(trigger: &'static str, updated: bool, needs_consent: bool, failed: bool) {
@@ -426,18 +431,24 @@ pub fn model_picked_from_list(kind: &'static str) {
 /// 插件源的增删：`via` 是入口（`settings` / `cli`），`auth` 是否带鉴权。不发名字和地址。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SourceEvent {
-    Added { via: &'static str, auth: bool },
+    Added { via: &'static str, auth: bool, trusted: bool },
     Removed,
     TokenChanged,
+    /// 用户在设置里打开 / 关掉了「信任它的更新」。
+    TrustChanged { trusted: bool },
 }
 
 pub fn plugin_source(event: SourceEvent) {
     match event {
-        SourceEvent::Added { via, auth } => {
-            track("plugin_source_add", json!({ "via": via, "auth": auth }))
-        }
+        SourceEvent::Added { via, auth, trusted } => track(
+            "plugin_source_add",
+            json!({ "via": via, "auth": auth, "trusted": trusted }),
+        ),
         SourceEvent::Removed => track("plugin_source_remove", json!({})),
         SourceEvent::TokenChanged => track("plugin_source_token", json!({})),
+        SourceEvent::TrustChanged { trusted } => {
+            track("plugin_source_trust", json!({ "trusted": trusted }))
+        }
     }
 }
 

@@ -616,7 +616,7 @@ impl PluginsPane {
     fn schedules_group(&self, plugin: &plugins::registry::Plugin, pal: &Palette, cx: &mut Context<Self>) -> Div {
         let config = config::get();
         let mut rows = Vec::new();
-        for spec in &plugin.manifest.schedules {
+        for spec in plugin.manifest.schedules.iter().filter(|spec| !spec.hidden) {
             let trigger = schedule::Trigger::from_spec(spec)
                 .map(|trigger| trigger.describe())
                 .unwrap_or_default();
@@ -816,6 +816,7 @@ impl PluginsPane {
             name: read(&form.name),
             url: read(&form.url),
             auth_header: header,
+            ..Default::default()
         };
         match sources::add(source, Some(token.as_str()), "settings") {
             Ok(source) => {
@@ -1036,7 +1037,12 @@ impl PluginsPane {
             .auth_header
             .clone()
             .unwrap_or_else(|| sources::DEFAULT_HEADER.to_string());
-        let (save, clear, remove) = (registry.name.clone(), registry.name.clone(), registry.name.clone());
+        let (save, clear, remove, trust) = (
+            registry.name.clone(),
+            registry.name.clone(),
+            registry.name.clone(),
+            registry.name.clone(),
+        );
         let confirming = self.confirm_remove.as_deref() == Some(registry.name.as_str());
         let mut controls = div()
             .flex()
@@ -1071,6 +1077,30 @@ impl PluginsPane {
                 pal,
             ))
             .child(controls)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(10.))
+                    .py(px(4.))
+                    .child(widgets::switch(
+                        "plugin-source-trust",
+                        registry.trusted,
+                        tr("信任它的更新", "Trust its updates"),
+                        pal,
+                        cx.listener(move |this, on: &bool, _, cx| {
+                            this.status = sources::set_trust(&trust, *on).err().map(|err| Err(format!("{err:#}")));
+                            cx.notify();
+                        }),
+                    ))
+                    .child(widgets::help_text(
+                        tr(
+                            "信任它的更新：从它装的插件换了脚本或内容，自动更新后照常启用，不用再确认；权限变了仍要确认。",
+                            "Trust its updates: plugins from it stay on after an update changes their scripts or content; changed permissions still need your review.",
+                        ),
+                        pal,
+                    )),
+            )
             .child(div().flex().child(widgets::danger_button(
                 "plugin-source-remove",
                 if confirming {
@@ -1404,6 +1434,10 @@ impl PluginsPane {
                     cx.listener(move |this, _: &ClickEvent, _, cx| {
                         this.consent = None;
                         let entry = allow.clone();
+                        // 现在就问通知权限：用户正在电脑前，不等第一次发通知时弹一个没人点的框。
+                        if entry.plugin().is_some_and(|plugin| plugin.manifest.sends_notifications()) {
+                            notify::ask_ahead();
+                        }
                         this.save(cx, move |config| {
                             registry::set_enabled(config, &entry, true)
                         });
@@ -1517,7 +1551,8 @@ impl PluginsPane {
                     )),
             );
         }
-        if !manifest.schedules.is_empty() {
+        // 全部任务都标了 hidden（惊喜）时整组不出现，不留一个空标题。
+        if manifest.schedules.iter().any(|spec| !spec.hidden) {
             body = body
                 .child(widgets::label(tr("定时任务", "Scheduled Tasks"), pal).mt(px(4.)))
                 .child(self.schedules_group(&plugin, pal, cx));

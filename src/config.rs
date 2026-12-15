@@ -214,6 +214,9 @@ pub struct PluginSource {
     /// 鉴权请求头的名字（如 `Authorization`）；值在钥匙串里。None = 不鉴权。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_header: Option<String>,
+    /// 信任它的更新：从它装的、已启用的插件更新后换了脚本或内容，不用再确认，照常启用；权限变了仍要确认。
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub trust_updates: bool,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]

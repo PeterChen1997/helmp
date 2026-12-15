@@ -139,6 +139,7 @@ pub fn check_new(config: &Config, source: PluginSource) -> Result<PluginSource> 
         name,
         url,
         auth_header,
+        trust_updates: source.trust_updates,
     })
 }
 
@@ -158,6 +159,7 @@ pub fn add(source: PluginSource, token: Option<&str>, via: &'static str) -> Resu
     crate::telemetry::plugin_source(SourceEvent::Added {
         via,
         auth: saved.auth_header.is_some(),
+        trusted: saved.trust_updates,
     });
     Ok(saved)
 }
@@ -176,6 +178,25 @@ pub fn remove(name: &str) -> Result<PluginSource> {
     crate::config::update(move |config| config.plugin_sources.retain(|s| s.url != url))?;
     crate::telemetry::plugin_source(SourceEvent::Removed);
     Ok(source)
+}
+
+/// 打开 / 关掉「信任它的更新」。
+pub fn set_trust(name: &str, trusted: bool) -> Result<()> {
+    let config = crate::config::get();
+    if !config.plugin_sources.iter().any(|s| s.name == name) {
+        bail!(trf!(
+            "没有叫「{name}」的插件源",
+            "There's no plugin source named “{name}”"
+        ));
+    }
+    let name = name.to_string();
+    crate::config::update(move |config| {
+        if let Some(source) = config.plugin_sources.iter_mut().find(|s| s.name == name) {
+            source.trust_updates = trusted;
+        }
+    })?;
+    crate::telemetry::plugin_source(SourceEvent::TrustChanged { trusted });
+    Ok(())
 }
 
 /// 换令牌（空 = 删除）。源没设请求头名时补上 `Authorization`。
@@ -287,12 +308,12 @@ mod tests {
         config.plugin_sources.push(PluginSource {
             name: "Team".into(),
             url: "https://plugins.example.com/".into(),
-            auth_header: None,
+            ..PluginSource::default()
         });
         let new = |name: &str, url: &str| PluginSource {
             name: name.into(),
             url: url.into(),
-            auth_header: None,
+            ..PluginSource::default()
         };
         assert!(check_new(&config, new("Team", "https://other.example.com/")).is_err());
         assert!(check_new(&config, new("Other", "https://plugins.example.com")).is_err());

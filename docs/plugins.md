@@ -334,6 +334,7 @@ A complete example with two themes and their images is in [`examples/plugins/com
 | `light`, `dark` | Colors, each `#rrggbb`: `background` (panel and windows; Helmp adds its own translucency), `foreground` (text), `accent` (switches, selected labels, primary buttons), `selection` (the selected row) |
 | `image` | Optional `{ "light", "dark" }` images in the plugin folder (at least one): png, jpg, webp or gif, up to 4 MiB. Shown behind the search bar only, under a layer of the background color, so result rows always sit on plain color |
 | `dates` | Optional `{ "from", "to" }` ranges, both ends included (`to` defaults to `from`). Both `MM-DD` (every year; a `from` later than `to` wraps over New Year) or both `YYYY-MM-DD` (that range only) |
+| `hidden` | Optional `true`: keep the theme out of Settings › Appearance until it's on (for a surprise, such as a birthday theme). It still switches on by date |
 
 Only these four colors are open; everything else (secondary text, sidebar, text on the selection and on buttons) is derived from them. Validation checks that the result is readable, and reports the field and the ratio when it isn't:
 
@@ -385,6 +386,7 @@ A complete example is in [`examples/plugins/com.example.weather-reminder`](../ex
 | `everyMinutes` | Run every N minutes, 5 to 10080 (a week) |
 | `at` | Run every day at this local time, 24-hour `HH:MM` |
 | `date` | Run on this date: `MM-DD` every year, or `YYYY-MM-DD` that day only (same as greetings). With `at`, at that time; without, as soon as Helmp runs that day |
+| `hidden` | Optional `true`: don't list the task in Settings › Plugins (for a surprise, such as a birthday note). It still runs |
 | `script.path` | Script in the plugin folder (run like `script` actions: executable or with a shebang, no shell) |
 | `script.args`, `script.env` | Templates; only `{{pref.<id>}}`, `{{date}}` and `{{time}}` are available (no input, form or clipboard in the background) |
 | `script.timeoutMs` | Default 30000, max 120000 |
@@ -406,7 +408,7 @@ Use exactly one of `everyMinutes`, `at`, or `date` (optionally with `at`).
 {"notify": {"title": "Rain this afternoon", "body": "Take an umbrella", "url": "https://example.com/forecast"}}
 ```
 
-`title` is required (up to 100 characters), `body` is optional (up to 500), and `url` (http or https) is opened when the notification is clicked. Anything else on stdout counts as a failure, so write logs to stderr. Sending a notification needs `"permissions": ["notifications"]`. The first notification asks macOS for permission; if it's denied, Helmp doesn't ask again — the task's result says notifications are off and how to turn them on in System Settings › Notifications.
+`title` is required (up to 100 characters), `body` is optional (up to 500), and `url` (http or https) is opened when the notification is clicked. Anything else on stdout counts as a failure, so write logs to stderr. Sending a notification needs `"permissions": ["notifications"]`. Turning on a plugin that declares it asks macOS for permission right away, while you're at the Mac (otherwise the first notification asks). A notification that couldn't go out for lack of permission is sent once you allow it, on the same day only, without running the script again. If permission is denied, Helmp doesn't ask again — the task's result says notifications are off and how to turn them on in System Settings › Notifications.
 
 **Stopping.** Turning the plugin off, uninstalling it, a pending permission review, or turning a single task off in Settings stops its running script immediately, child processes included. Quitting Helmp does the same. A script that runs past its timeout is killed the same way.
 

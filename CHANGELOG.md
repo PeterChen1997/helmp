@@ -6,6 +6,26 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Plugins can mark a scheduled task or a theme `"hidden": true` to keep a surprise (a birthday note, a birthday theme) out of Settings. Hidden tasks still run, and hidden themes still switch on by date and show up in Settings › Appearance on their day.
+- A plugin source can be trusted (Settings › Plugins › Plugin Sources, or `helmp plugins source add … --trust`). Plugins from a trusted source stay on after an automatic update changes their scripts or content, so whoever maintains the source only has to publish a new version. An update that asks for new permissions still waits for your review.
+
+### Fixed
+
+- Plugin notifications no longer go missing when macOS hasn't been asked yet. Turning on a plugin that sends notifications now asks for permission right away, while you're at the Mac. A notification held back for lack of permission is sent once you allow it, the same day, without running the script again.
+
+### 简体中文
+
+#### 新增
+
+- 插件可以给定时任务或主题写 `"hidden": true`，让惊喜（生日那天的祝福、生日主题）不在设置里提前露面。隐藏的任务照常运行；隐藏的主题到日子照常换上，生效那天才会出现在「设置 › 外观」里。
+- 插件源可以设为「信任它的更新」（设置 › 插件 › 插件源，或 `helmp plugins source add … --trust`）。从信任的源装的插件，自动更新换了脚本或内容后照常启用，维护这个源的人只要发新版本就行；新版本多要了权限，仍然停下来等你确认。
+
+#### 修复
+
+- 插件的通知不再因为还没问过系统权限而丢掉。启用会发通知的插件时，就当场请求通知权限（趁你在电脑前）。因为没权限没发出去的通知，你允许之后会补发，只补当天的，也不重跑脚本。
+
 ## [0.4.35] - 2026-12-14
 
 ### Fixed

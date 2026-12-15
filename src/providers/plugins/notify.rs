@@ -1,7 +1,9 @@
 //! 系统通知（UserNotifications）：定时任务的脚本请求发的通知从这里发出（见 `schedule`）。
 //!
-//! - 授权：第一次要发通知时才向 macOS 请求（系统弹一次授权框）；本次运行里只请求一次。
+//! - 授权：在设置里启用会发通知的插件时就向 macOS 请求（`ask_ahead`，系统弹一次授权框）；
+//!   那时没问成的，第一次要发通知时再请求。本次运行里只请求一次。
 //!   被拒绝后不再请求、不再弹框，任务结果里写明原因，「设置 › 插件」里说明去系统设置打开。
+//!   因为没权限没发出去的通知，当天拿到权限后由 `schedule` 补发。
 //! - 点击通知：带了链接的打开链接（只允许 http / https，校验在 `schedule::parse_output`）。
 //!   链接放在通知的 userInfo 里，Helmp 重启后点通知中心里的旧通知也能打开。
 //! - 只有从 `.app` 包运行时才有通知中心（`target/` 下直接跑的二进制没有 bundle，调用会抛异常），
@@ -24,11 +26,12 @@ use objc2_user_notifications::{
     UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
     UNUserNotificationCenterDelegate,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::i18n::tr;
 
 /// 一条要发的通知（已校验过长度和链接）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Notice {
     pub title: String,
     pub body: String,
@@ -148,6 +151,33 @@ fn request_authorization() -> Result<Status> {
     }
     remember(status);
     Ok(status)
+}
+
+/// 启用会发通知的插件时调用：先弹系统授权框，不等第一次发通知才问（那时用户多半不在电脑前，
+/// 授权框没人点，当天的通知就没了）。在后台线程里等用户选；系统已有结论、或本次运行问过，就什么也不做。
+pub fn ask_ahead() {
+    if !available() || crate::effects::dry_run() {
+        return;
+    }
+    std::thread::spawn(|| {
+        let asked = query_status().and_then(|status| match decide(status, REQUESTED.load(Ordering::SeqCst)) {
+            Decision::Request => request_authorization().map(|_| ()),
+            Decision::Send | Decision::Denied | Decision::Pending => Ok(()),
+        });
+        if let Err(err) = asked {
+            eprintln!("helmp: 请求通知授权失败：{err:#}");
+        }
+        // 刚允许了：让调度循环马上补发今天没发出去的通知。
+        super::schedule::wake();
+    });
+}
+
+/// 重新查一次授权状态（不弹框）。没有通知中心（不是从 .app 运行、演练模式）时返回 None。
+pub fn refresh_status() -> Option<Status> {
+    if !available() || crate::effects::dry_run() {
+        return None;
+    }
+    query_status().ok()
 }
 
 /// 发一条通知（阻塞，在定时任务的线程上调用）。返回 Err 时是给用户看的原因。

@@ -334,6 +334,7 @@ helmp plugins validate ~/Library/Application\ Support/Helmp/plugins/com.example.
 | `light`、`dark` | 配色，都是 `#rrggbb`：`background`（面板和窗口的底色，半透明由 Helmp 自己加）、`foreground`（文字）、`accent`（开关、选中的标签、主按钮）、`selection`（列表选中行） |
 | `image` | 可选，插件目录里的图片 `{ "light", "dark" }`（至少一张）：png、jpg、webp 或 gif，不超过 4 MiB。只铺在搜索栏后面，上面压一层底色，结果列表始终落在纯色底上 |
 | `dates` | 可选，日期段 `{ "from", "to" }`，含两头（`to` 缺省等于 `from`）。都写 `MM-DD`（每年重复；`from` 比 `to` 晚表示跨年），或都写 `YYYY-MM-DD`（只那一段） |
+| `hidden` | 可选，写 `true` 时不在「设置 › 外观」里列出，直到它生效那天（给惊喜用，比如生日主题）。到日子照常换上 |
 
 只开放这四个颜色；其余颜色（次要文字、侧栏、选中行和按钮上的文字）由它们推导。校验会检查推导后的结果读不读得清，读不清时报出字段和对比度：
 
@@ -385,6 +386,7 @@ helmp plugins validate ~/Library/Application\ Support/Helmp/plugins/com.example.
 | `everyMinutes` | 每隔 N 分钟运行，5 到 10080（一周） |
 | `at` | 每天这个本地时刻运行，24 小时制 `HH:MM` |
 | `date` | 在这天运行：`MM-DD` 每年重复，`YYYY-MM-DD` 只那一天（写法同寄语）。带 `at` 就是那天那个时刻，不带就是那天 Helmp 一运行就跑 |
+| `hidden` | 可选，写 `true` 时不在「设置 › 插件」里列出这个任务（给惊喜用，比如生日那天的祝福）。照常运行 |
 | `script.path` | 插件目录里的脚本（和 `script` 动作一样运行：可执行或带 shebang，不经过 shell） |
 | `script.args`、`script.env` | 模板，只能用 `{{pref.<id>}}`、`{{date}}`、`{{time}}`（后台运行，没有输入、表单和剪贴板） |
 | `script.timeoutMs` | 默认 30000，最大 120000 |
@@ -406,7 +408,7 @@ helmp plugins validate ~/Library/Application\ Support/Helmp/plugins/com.example.
 {"notify": {"title": "下午有雨", "body": "记得带伞", "url": "https://example.com/forecast"}}
 ```
 
-`title` 必填（最多 100 个字），`body` 可选（最多 500 个字），`url`（http 或 https）在点击通知时打开。stdout 里的其他内容都算失败，日志请写到 stderr。发通知要在清单里声明 `"permissions": ["notifications"]`。第一次发通知时会向 macOS 请求授权；被拒绝后 Helmp 不会再请求，任务结果里会写明通知被关了，以及去「系统设置 › 通知」里打开。
+`title` 必填（最多 100 个字），`body` 可选（最多 500 个字），`url`（http 或 https）在点击通知时打开。stdout 里的其他内容都算失败，日志请写到 stderr。发通知要在清单里声明 `"permissions": ["notifications"]`。启用声明了它的插件时就向 macOS 请求授权（趁你在电脑前；没问成的，第一次发通知时再问）。因为没授权没发出去的通知，你允许之后会补发，只补当天的，不重跑脚本。被拒绝后 Helmp 不会再请求，任务结果里会写明通知被关了，以及去「系统设置 › 通知」里打开。
 
 **停止。** 停用插件、卸载、权限待确认，或在设置里单独停用某个任务，正在跑的脚本会立即结束（连同它派生的子进程）。退出 Helmp 也一样。脚本超过 `timeoutMs` 同样被这样结束。
 

@@ -374,6 +374,8 @@ pub struct Registry {
     pub custom: bool,
     /// 鉴权请求头名；值在钥匙串里。
     pub auth_header: Option<String>,
+    /// 用户信任它的更新（`PluginSource::trust_updates`）：换了内容的更新不用再确认。
+    pub trusted: bool,
 }
 
 impl Registry {
@@ -383,6 +385,7 @@ impl Registry {
             base: registry_base(config),
             custom: false,
             auth_header: None,
+            trusted: false,
         }
     }
 
@@ -393,6 +396,7 @@ impl Registry {
             base: sources::normalize_url(&source.url).unwrap_or_else(|_| source.url.clone()),
             custom: true,
             auth_header: source.auth_header.clone(),
+            trusted: source.trust_updates,
         }
     }
 
@@ -949,7 +953,17 @@ pub fn install_from(
         // 更新后权限变了（或会运行代码的插件换了文件）由 `Entry::state` 判定为待确认。
         config.plugins.entry(id.to_string()).or_default().installed = Some(record);
     })?;
-    registry::reload();
+    let entries = registry::reload();
+    if client.registry.trusted
+        && previous.is_some()
+        && let Some(entry) = entries.iter().find(|entry| entry.id == id)
+    {
+        let mut accepted = false;
+        crate::config::update(|config| accepted = registry::accept_trusted_update(config, entry))?;
+        if accepted {
+            crate::telemetry::plugin_trusted_update();
+        }
+    }
     crate::telemetry::plugin_installed(client.registry.custom, previous.is_some());
     Ok(Installed {
         id: id.to_string(),
@@ -1723,6 +1737,7 @@ mod tests {
             base: base.into(),
             custom: true,
             auth_header: auth.then(|| "Authorization".into()),
+            trusted: false,
         }
     }
 

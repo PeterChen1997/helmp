@@ -130,6 +130,9 @@ pub struct ThemeSpec {
     /// 生效日期段：到日子自动换上（用户可以在设置里关掉）。
     #[serde(default)]
     pub dates: Vec<ThemeDates>,
+    /// 不在「设置 › 外观」的主题列表里出现（给惊喜用：生日主题装上时不剧透），到日子照常换上。
+    #[serde(default)]
+    pub hidden: bool,
 }
 
 /// 一套配色，都是 `#rrggbb`。其余颜色（次要文字、侧栏等）由它们推导。
@@ -192,6 +195,9 @@ pub struct ScheduleSpec {
     /// 哪天运行：`MM-DD`（每年重复）或 `YYYY-MM-DD`（只那一天），写法与寄语的 `dates` 相同。
     #[serde(default)]
     pub date: Option<String>,
+    /// 不在「设置 › 插件」的定时任务列表里出现（给惊喜用：装插件时看不到生日那天要发什么），照常运行。
+    #[serde(default)]
+    pub hidden: bool,
     pub script: ScheduleScript,
 }
 
