@@ -15,6 +15,22 @@ use objc2_foundation::{NSArray, NSString};
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const std::ffi::c_void) -> bool;
+    static kAXTrustedCheckOptionPrompt: *const std::ffi::c_void;
+}
+
+/// 请求辅助功能权限：没有时弹出系统的授权框（「打开系统设置」）。只在用户刚启用了需要它的功能
+/// （App 切换条）时调用，每次启动最多一次；其他地方只查询、不弹框。
+pub fn prompt_accessibility() -> bool {
+    use objc2_foundation::{NSDictionary, NSNumber};
+    // SAFETY: kAXTrustedCheckOptionPrompt 是框架导出的常量 CFString，与 NSString 免费桥接；
+    // 字典在调用期间一直持有。
+    unsafe {
+        let key: &NSString = &*kAXTrustedCheckOptionPrompt.cast::<NSString>();
+        let value = NSNumber::new_bool(true);
+        let options = NSDictionary::from_slices(&[key], &[&*value]);
+        AXIsProcessTrustedWithOptions(Retained::as_ptr(&options).cast())
+    }
 }
 
 /// 是否已有辅助功能权限。

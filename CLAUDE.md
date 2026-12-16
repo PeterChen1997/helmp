@@ -10,6 +10,7 @@
 ## 必须真机验证的
 - 中英文输入法切换反复坏过：动到面板激活 / 焦点 / 输入框时，先 `bash script/bundle.sh release`，再跑 `bash script/ime-check.sh`（真实按键，需辅助功能权限）。
 - 剪贴板自动粘贴：同上，跑 `bash script/paste-check.sh`。
+- App 切换条（`src/switcher/`、全局按键监听）：同上，跑 `bash script/switcher-check.sh`；屏幕锁着时面板拿不到焦点，跑不了。
 - 截图、钉图这类窗口交互只做离屏渲染不算验证完，汇报里要写明「待真机验证」。
 
 ## 发版

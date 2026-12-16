@@ -12,6 +12,7 @@ Raycast-style [script commands](scripts.md) keep working alongside plugins. Use 
 - [Templates](#templates)
 - [Permissions](#permissions)
 - [List commands (script output protocol)](#list-commands)
+- [App switcher](#app-switcher)
 - [Testing your plugin](#testing-your-plugin)
 - [Deep links](#deep-links)
 
@@ -127,11 +128,12 @@ Text fields (`name`, `title`…) take a plain string or `{"en": "…", "zh-Hans"
 | `icon`, `tint` | | Lucide icon name or `.png` in the folder; tint: `blue` `indigo` `purple` `orange` `teal` `green` `red` `gray` `graphite` |
 | `permissions` | | Only `"clipboard.read"` (needed for `{{clipboard}}`) and `"notifications"` (lets scheduled tasks send notifications) can be declared; everything else is derived |
 | `preferences` | | See below |
-| `commands` | yes* | At least one (*optional when the plugin only bundles `mcpServers`, or only provides `greetings`, `schedules` or `themes`) |
+| `commands` | yes* | At least one (*optional when the plugin only bundles `mcpServers`, or only provides `greetings`, `schedules`, `themes` or `switcher`) |
 | `mcpServers` | | MCP servers the plugin brings; their tools become commands while the plugin is enabled. See [MCP servers](mcp-client.md#plugins-can-bundle-servers) |
 | `greetings` | | Text for the empty search box. See [Search-box greetings](#search-box-greetings) |
 | `schedules` | | Scripts that run on a schedule and may send notifications. See [Scheduled tasks and notifications](#scheduled-tasks-and-notifications) |
 | `themes` | | Color themes, optionally with a banner image and dates. See [Themes](#themes) |
+| `switcher` | | App switcher: hold a modifier key to show numbered apps. See [App switcher](#app-switcher) |
 
 ### Preferences
 
@@ -219,6 +221,7 @@ Permissions are derived from the manifest, shown in Settings, and confirmed when
 | Run scripts from the plugin folder in the background on a schedule | `schedules` |
 | Send notifications | `"permissions": ["notifications"]` |
 | Provide color themes (and switch to them on set dates) | `themes` (with `dates`) |
+| Show an app switcher while you hold a modifier key (needs Accessibility permission) | `switcher` |
 
 Bundled plugins are on by default. Your plugins are off until you turn them on; Helmp stores the permissions you confirmed and asks again if they change.
 
@@ -352,6 +355,51 @@ Dates:
 - **Turning the plugin off** (or uninstalling it) returns to the default colors right away. Your choice is kept, so turning the plugin back on restores it.
 
 Themes are a permission ("Provide color themes", or "…and switch to them on set dates" when any theme has `dates`): you confirm it when you turn the plugin on, and a plugin that adds themes or dates in an update needs your review again.
+
+## App switcher
+
+A plugin can provide an app switcher (like Manico): **hold one modifier key on its own** (⌥ by default) for a moment and a numbered row of apps appears in the middle of the screen. Keep holding and press a number (1…9, 0, then A…Z) to switch to that app, or open it if it isn't running; you can also click one. Release the modifier, or press Esc, to dismiss it.
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "com.example.app-switcher",
+  "name": "App Switcher",
+  "version": "1.0.0",
+  "author": "Example",
+  "preferences": [
+    { "id": "source", "type": "select", "title": "Apps to list", "default": "running",
+      "options": [
+        { "title": "Running apps", "value": "running" },
+        { "title": "Dock", "value": "dock" },
+        { "title": "My pinned apps", "value": "pinned" }
+      ] },
+    { "id": "apps", "type": "text", "title": "Pinned apps", "placeholder": "Safari, Mail, com.apple.Notes" }
+  ],
+  "switcher": { "modifier": "option", "source": "{{pref.source}}", "apps": "{{pref.apps}}" }
+}
+```
+
+The Plugin Center's [App Switcher](https://github.com/PeterChen1997/helmp-plugins/tree/main/plugins/dev.helmp.app-switcher) is written this way, with the modifier as a preference too. A plugin can have only `switcher` and no commands. Needs Helmp 0.4.37 or later (older versions reject `switcher` as an unknown field and don't load the plugin).
+
+| Field | Description |
+|---|---|
+| `modifier` | Which modifier to hold: `option` (default, either side), `right-option`, `command`, `right-command`, `control` |
+| `source` | Which apps to list: `running` (running apps that have a Dock icon, in launch order; default), `dock` (Finder and the apps kept in the Dock, in Dock order, followed by other running apps), `pinned` (the apps in `apps`, in that order) |
+| `apps` | Pinned apps, one per line or comma-separated: an app name (English or localized), a bundle id (`com.apple.Safari`) or a `.app` path (`~` works). Required when `source` can be `pinned`. Entries that can't be found are listed at the bottom of the switcher |
+| `delayMs` | How long to hold before it appears, in milliseconds, 100–1000, default 300 |
+
+`modifier`, `source` and `apps` take a literal value, or a whole `{{pref.<id>}}` so people choose in Settings › Plugins: `modifier` and `source` must point to a select whose options are values from the table, `apps` to a text preference.
+
+Behavior:
+
+- **Quick chords never show it.** The timer starts only when that one modifier is held alone. Holding another modifier too (⌥⌘, ⇧⌥), pressing another key while waiting (⌥Space for the panel, ⌥← to jump a word) or clicking (⌥-drag) cancels it until you release and press again.
+- **No keys are taken otherwise.** Number keys and Esc are intercepted only while the switcher is shown; everything else goes to the front app as usual. The switcher doesn't take focus. Keys are matched by physical position (independent of input method and keyboard layout).
+- **Up to 36 apps** (1…9, 0, A…Z), ten per row; the first row matches the number row.
+- **One at a time.** If several enabled plugins provide a switcher, the one whose plugin id sorts first is used and the rest are logged. Changes to preferences, or enabling and disabling plugins, apply within two seconds.
+- **Needs Accessibility permission** (to intercept keys). If Helmp doesn't have it when you enable the plugin, it shows the system prompt once; once granted it starts working without a restart.
+
+The switcher is a permission ("Show an app switcher while you hold a modifier key…"): confirmed when you enable the plugin.
 
 ## Scheduled tasks and notifications
 

@@ -6,6 +6,16 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- App switcher for plugins (like Manico): hold ⌥ on its own for a moment and a numbered row of apps appears; keep holding and press a number or letter to switch to that app or open it, or click it. It can list running apps, your Dock or apps you pin. Quick chords such as ⌥Space never show it, and keys are only intercepted while it's on screen. Install "App Switcher" from the Plugin Center; plugin authors use the new `switcher` manifest field (see docs/plugins.md). Needs Accessibility permission.
+
+### 简体中文
+
+#### 新增
+
+- 插件可以提供 App 切换条（类似 Manico）：单独按住 ⌥ 一会儿，弹出一排带编号的 App，按住不放再按数字或字母就切过去，没运行的会打开，也可以直接点。可以列正在运行的 App、程序坞里的 App 或你固定的 App。⌥Space 这类快速组合键不会带出它，只在它显示期间拦截按键。在插件中心安装「App 切换条」即可；插件作者用清单的新字段 `switcher`（见 docs/plugins.zh-CN.md）。需要辅助功能权限。
+
 ## [0.4.36] - 2026-12-15
 
 ### Added

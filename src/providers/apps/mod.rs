@@ -42,6 +42,23 @@ struct App {
 
 type Index = Arc<RwLock<Arc<Vec<App>>>>;
 
+/// 启动器里那份索引（App 切换条按名字找固定的 App 时用，见 [`find_by_name`]）。
+static SHARED: std::sync::OnceLock<Index> = std::sync::OnceLock::new();
+
+/// 按名字找应用：文件名、英文名、中文本地化名（含别名）任一完全相同（不分大小写）。
+/// 返回 (路径, 显示名)。索引还没建好时返回 None。
+pub fn find_by_name(name: &str) -> Option<(String, String)> {
+    let index = SHARED.get()?;
+    let apps = match index.read() {
+        Ok(guard) => guard.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    };
+    let name = name.trim();
+    apps.iter()
+        .find(|app| app.names.iter().any(|(text, _)| text.eq_ignore_ascii_case(name)))
+        .map(|app| (app.path.clone(), app.title.clone()))
+}
+
 #[derive(Default)]
 pub struct Apps {
     index: Index,
@@ -53,6 +70,7 @@ impl Provider for Apps {
     }
 
     fn start(&self) -> Result<()> {
+        let _ = SHARED.set(self.index.clone());
         let home = Some(crate::paths::home_dir()?);
         let roots = roots(home.as_deref());
         let extras = [PathBuf::from("/System/Library/CoreServices/Finder.app")];

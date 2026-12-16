@@ -111,6 +111,30 @@ pub struct Manifest {
     /// 界面主题：浅 / 深两套配色，可选面板顶部背景图和生效日期（见 `theme`）。纯声明。
     #[serde(default)]
     pub themes: Vec<ThemeSpec>,
+    /// App 切换条：单独按住修饰键一会儿，弹出一排带编号的 App，按编号切换或打开（见 `switcher`）。
+    #[serde(default)]
+    pub switcher: Option<SwitcherSpec>,
+}
+
+/// App 切换条的设置。字符串字段可以是字面值，也可以整段是 `{{pref.<id>}}`（让用户在设置里选）。
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct SwitcherSpec {
+    /// 给人看的注释（JSON 没有注释语法），任意内容，忽略。
+    #[serde(rename = "$comment", default)]
+    _comment: Option<serde::de::IgnoredAny>,
+    /// 按住哪个修饰键：option（默认）/ right-option / command / right-command / control。
+    #[serde(default)]
+    pub modifier: Option<String>,
+    /// 列哪些 App：running（正在运行，默认）/ dock（程序坞）/ pinned（`apps` 里列的）。
+    #[serde(default)]
+    pub source: Option<String>,
+    /// 固定的 App：每行或逗号分隔一个，写 App 名、bundle id 或 .app 路径。
+    #[serde(default)]
+    pub apps: Option<String>,
+    /// 按住多久才弹出（毫秒，100–1000，默认 300）：快速按下的组合键（如 ⌥Space）不会带出切换条。
+    #[serde(default)]
+    pub delay_ms: Option<u64>,
 }
 
 /// 一个主题。用户在「设置 › 外观」里选；声明了 `dates` 的到日子自动换上、过后恢复。
@@ -1680,6 +1704,11 @@ fn validate(manifest: &Manifest, dir: Option<&Path>, errors: &mut Vec<String>) {
     }
     check.schedules(&manifest.schedules, dir);
     check.themes(&manifest.themes, dir);
+    if let Some(spec) = &manifest.switcher {
+        for (at, message) in super::switcher::check(spec, manifest) {
+            check.error(&at, message);
+        }
+    }
     if manifest.sends_notifications() && manifest.schedules.is_empty() {
         check.error(
             "permissions",
@@ -1695,12 +1724,13 @@ fn validate(manifest: &Manifest, dir: Option<&Path>, errors: &mut Vec<String>) {
         && manifest.greetings.is_none()
         && manifest.schedules.is_empty()
         && manifest.themes.is_empty()
+        && manifest.switcher.is_none()
     {
         check.error(
             "commands",
             tr(
-                "至少要有一个命令（或 mcpServers、greetings、schedules、themes）",
-                "needs at least one command (or mcpServers / greetings / schedules / themes)",
+                "至少要有一个命令（或 mcpServers、greetings、schedules、themes、switcher）",
+                "needs at least one command (or mcpServers / greetings / schedules / themes / switcher)",
             )
             .into(),
         );

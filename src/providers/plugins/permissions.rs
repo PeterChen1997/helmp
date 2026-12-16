@@ -6,6 +6,7 @@
 //! - 提供界面主题（声明了 themes；带日期的会自动换上，单独一个权限键）。
 //! - 提供界面主题（声明了 themes；带日期的会自动换上）。
 //! - 在后台定时运行脚本（声明了 schedules）、发送系统通知（声明了 notifications）。
+//! - App 切换条（声明了 switcher）：监听修饰键、切换条显示期间拦截编号键、打开 App。
 //!
 //! - 运行本地程序（`mcpServers` 的 `command`）：确认的是完整命令行，参数、环境变量、工作目录变了都要重新确认。
 //!
@@ -44,6 +45,8 @@ pub struct Permissions {
     pub theme: bool,
     /// 有带日期的主题：到日子会自动换上。
     pub dated_theme: bool,
+    /// App 切换条（清单声明了 `switcher`）：监听修饰键，切换条显示期间拦截编号键、打开 App。
+    pub switcher: bool,
 }
 
 /// 一个要运行的本地程序。用户确认的是整条命令行：只认程序名的话，`npx -y a` 换成 `npx -y b`
@@ -115,6 +118,7 @@ impl Permissions {
             notify: manifest.sends_notifications(),
             theme: !manifest.themes.is_empty(),
             dated_theme: manifest.themes.iter().any(|theme| !theme.dates.is_empty()),
+            switcher: manifest.switcher.is_some(),
             ..Self::default()
         };
         for server in manifest.mcp_servers.values() {
@@ -230,6 +234,9 @@ impl Permissions {
         } else if self.theme {
             keys.push("theme".into());
         }
+        if self.switcher {
+            keys.push("switcher".into());
+        }
         keys.extend(self.processes.iter().map(|process| process.key.clone()));
         if let Some(code) = &self.code {
             keys.push(format!("code:{code}"));
@@ -318,6 +325,15 @@ impl Permissions {
         }
         if self.notify {
             lines.push(tr("发送通知", "Send notifications").into());
+        }
+        if self.switcher {
+            lines.push(
+                tr(
+                    "按住修饰键时显示 App 切换条，切换或打开 App；切换条显示期间拦截编号键（需要辅助功能权限）",
+                    "Show an app switcher while you hold a modifier key, and switch to or open apps; number keys are intercepted only while it's shown (needs Accessibility permission)",
+                )
+                .into(),
+            );
         }
         if self.dated_theme {
             lines.push(

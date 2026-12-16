@@ -19,10 +19,10 @@
 mod annotation;
 mod composite;
 mod freeze;
-mod geometry;
+pub(crate) mod geometry;
 /// 启动器的「截图历史」（`providers::screenshot`）也读它。
 pub mod history;
-mod native;
+pub(crate) mod native;
 mod overlay;
 mod pin;
 mod pointer;

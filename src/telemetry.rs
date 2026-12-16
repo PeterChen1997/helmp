@@ -329,6 +329,20 @@ pub fn plugin_installed(custom: bool, update: bool) {
     );
 }
 
+/// App 切换条切换了一次 App。`source` 是 running / dock / pinned，`by` 是 key / click，
+/// `shown` 是切换条上有几个 App。不发 App 名和路径。
+pub fn app_switcher_open(source: &'static str, by: &'static str, shown: usize) {
+    track(
+        "app_switcher_open",
+        json!({ "source": source, "by": by, "shown": shown }),
+    );
+}
+
+/// 启用了 App 切换条，但 Helmp 没有辅助功能权限（每次启动最多发一次）。
+pub fn app_switcher_permission_missing() {
+    track("app_switcher_permission", json!({}));
+}
+
 /// 从信任的插件源更新的插件只换了内容，没让用户再确认、照常启用。不发插件 id 和地址。
 pub fn plugin_trusted_update() {
     track("plugin_trusted_update", json!({}));

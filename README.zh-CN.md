@@ -79,6 +79,7 @@ Helmp（读作 help me）是一个 Spotlight 式的 macOS 启动器：按 <kbd>�
 ### 集成与插件
 
 - **插件。** 一个文件夹加一份声明式的 `plugin.json`：命令可以打开网址或 URL scheme、发 HTTP 请求、运行脚本、复制或粘贴；支持表单、偏好设置（密钥只存在钥匙串里），还有由脚本输出 Alfred Script Filter JSON 的动态列表。不用写代码。自带 flomo、快捷搜索（`gh`、`npm`、`crates`、`mdn`、`gt`、`zhihu`、`bili`、`xhs`）和 Obsidian 快速记录。你自己的插件在启用前会先列出它能做什么。见[插件](#插件)。
+- **App 切换条（插件，类似 Manico）。** 单独按住 <kbd>⌥</kbd> 一会儿，弹出一排带编号的 App；按住不放再按数字或字母就切过去，没运行的会打开。可以列正在运行的 App、程序坞里的 App 或你固定的 App。<kbd>⌥ Space</kbd> 这类快速组合键不会带出它。在插件中心安装「App 切换条」即可（需要 Helmp 0.4.37 及以上和辅助功能权限）。
 - **兼容 Raycast 的脚本命令。** 带 `@raycast.*` 头注释的脚本放进脚本目录就会变成一条命令。语言不限，最多三个参数（自动生成表单），支持 `silent` / `compact` / `fullOutput` 三种输出方式，标了 `needsConfirmation` 的脚本运行前会先显示确认页，每次运行最多 30 秒。
 - **MCP 服务器。** 连上 [Model Context Protocol](https://modelcontextprotocol.io) 服务器，它们的工具就变成命令，参数表单按工具的输入 schema 自动生成。可以从 Claude Code、Codex、Cursor 一键导入，从精选（文件系统、抓网页、Git、Playwright、Context7…）里添加，或者粘贴 JSON。见 [MCP 服务器](#mcp-服务器)。
 - **`helmp://` 深链接。** 从脚本、快捷指令或别的启动器里唤起面板并带上查询、直接进入某个扩展、运行插件命令、打开某一页设置。见 [docs/deeplinks.md](docs/deeplinks.md)。
@@ -238,6 +239,7 @@ date "+%Y-%m-%d %H:%M:%S %Z"
 
 - **设置 › 插件**：启用 / 停用插件、填偏好设置，还有「打开插件文件夹」「重新加载」「新建插件」（生成一个能直接用的模板）和「开发者文档」几个按钮。加载失败的插件会留在列表里并写明原因。
 - **插件中心与自定义源。** 在「设置 › 插件」安装。新安装的插件要经你确认权限才会启用，源令牌存入 macOS 钥匙串。从插件中心或自定义源安装的插件可从原来源自动更新。见[插件中心指南](docs/plugin-center.zh-CN.md)。
+- **App 切换条。** 插件还可以提供 Manico 式的 App 切换条（清单里的 `switcher`）：单独按住修饰键弹出一排带编号的 App，只在它显示期间拦截编号键。插件中心的「App 切换条」装上就能用；自己做一个见 [App 切换条](docs/plugins.zh-CN.md#app-切换条)。
 - **`helmp plugins`** 列出插件及其状态；**`helmp plugins validate <目录>`** 一次列出正在写的插件的全部问题。
 - **接受输入的命令**（flomo、`gh`、`npm`…）在全局搜索里只列出来，不接收你在那里打的字，日常搜索不会误触发插件：在它上面按 <kbd>Tab</kbd> 进入（搜索栏里出现插件名标签），再输入、回车；<kbd>Esc</kbd> 返回。
 - **`helmp://plugin/<插件 id>/<命令 id>?q=…`** 从链接调用某个命令。只打开链接的命令直接执行；接受输入的命令打开时已填好 `q`；带表单、会发请求、运行脚本或读写剪贴板的命令，要等你按回车才执行。

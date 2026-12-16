@@ -448,6 +448,29 @@ pub fn post_key_now(keycode: u16, flags: u64) -> Result<()> {
     }
 }
 
+/// 从 HID 层投递单独一次按下或抬起（修饰键的按下 / 抬起即 flagsChanged）。图形自检测 App 切换条时用。
+pub fn post_key_edge(keycode: u16, key_down: bool, flags: u64) -> Result<()> {
+    const COMBINED_SESSION_STATE: i32 = 0;
+    const HID_EVENT_TAP: u32 = 0;
+    // SAFETY: 同 post_key_now。
+    unsafe {
+        let source = CGEventSourceCreate(COMBINED_SESSION_STATE);
+        if source.is_null() {
+            bail!(tr("CGEventSourceCreate 失败", "CGEventSourceCreate failed"));
+        }
+        let event = CGEventCreateKeyboardEvent(source, keycode, key_down);
+        if event.is_null() {
+            CFRelease(source);
+            bail!(tr("CGEventCreateKeyboardEvent 失败", "CGEventCreateKeyboardEvent failed"));
+        }
+        CGEventSetFlags(event, flags);
+        CGEventPost(HID_EVENT_TAP, event);
+        CFRelease(event);
+        CFRelease(source);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

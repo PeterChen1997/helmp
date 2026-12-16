@@ -29,6 +29,7 @@ mod provider;
 mod providers;
 mod settings;
 mod style;
+mod switcher;
 mod telemetry;
 mod trace;
 mod updates;
@@ -146,6 +147,8 @@ fn run_gui(engine: Engine) {
                 // 插件定时任务（只在 Helmp 运行时触发）与它们发的系统通知（见 providers::plugins::schedule）。
                 providers::plugins::notify::install();
                 providers::plugins::schedule::start();
+                // 插件提供的 App 切换条：按住修饰键弹出（见 src/switcher）。
+                switcher::start(cx);
                 onboarding::maybe_show(cx);
                 deeplink::install(links, cx);
                 // coding agent 经 `helmp mcp` 请求执行有副作用的操作时，在面板里问用户（见 src/mcp/ipc.rs）。
@@ -765,6 +768,41 @@ fn self_test(cx: &mut App, window: AnyWindowHandle, launcher: Entity<Launcher>, 
                         "self-test key {token}: notes={}",
                         cx.update(providers::notes::self_test_debug_state)
                     );
+                    continue;
+                }
+                // `switcher-hold`：从 HID 层按住 ⌥ 等切换条弹出，弹出了再按 ⌥1 选第一个，最后松开；
+                // `switcher-chord`：按下 ⌥ 马上按 x（像 ⌥Space 这类组合键），切换条不该弹出。
+                // 只在面板是 key window 时发键：没被切换条吞掉的键落进 Helmp 自己的搜索框。
+                if token == "switcher-hold" || token == "switcher-chord" {
+                    use crate::providers::clipboard::macos::post_key_edge;
+                    const OPTION_KEY: u16 = 58;
+                    const OPTION: u64 = (1 << 19) | 0x20;
+                    let key = target
+                        .update(cx, |_, window, _| {
+                            crate::panel::ns_window(window).is_some_and(|w| w.isKeyWindow())
+                        })
+                        .unwrap_or(false);
+                    if !key {
+                        println!("self-test {token}: 面板不是 key window，不发送按键");
+                        continue;
+                    }
+                    let _ = post_key_edge(OPTION_KEY, true, OPTION);
+                    if token == "switcher-chord" {
+                        cx.background_executor().timer(Duration::from_millis(60)).await;
+                        let _ = post_key_edge(7, true, OPTION);
+                        let _ = post_key_edge(7, false, OPTION);
+                    }
+                    cx.background_executor().timer(Duration::from_millis(900)).await;
+                    println!("self-test {token} held: {}", switcher::self_test_state());
+                    if token == "switcher-hold" && switcher::visible() {
+                        let _ = post_key_edge(18, true, OPTION);
+                        let _ = post_key_edge(18, false, OPTION);
+                        cx.background_executor().timer(Duration::from_millis(600)).await;
+                        println!("self-test {token} pressed 1: {}", switcher::self_test_state());
+                    }
+                    let _ = post_key_edge(OPTION_KEY, false, 0);
+                    cx.background_executor().timer(Duration::from_millis(400)).await;
+                    println!("self-test {token} released: {}", switcher::self_test_state());
                     continue;
                 }
                 if let Some(keys) = token.strip_prefix("native:") {

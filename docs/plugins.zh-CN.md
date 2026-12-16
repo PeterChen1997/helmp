@@ -12,6 +12,7 @@ Raycast 格式的[脚本命令](scripts.zh-CN.md)照常可用。一次性的小�
 - [模板语法](#模板语法)
 - [权限](#权限)
 - [列表命令（脚本输出协议）](#列表命令)
+- [App 切换条](#app-切换条)
 - [测试插件](#测试插件)
 - [深链接](#深链接)
 
@@ -127,11 +128,12 @@ helmp plugins validate ~/Library/Application\ Support/Helmp/plugins/com.example.
 | `icon`、`tint` | | Lucide 图标名或插件目录里的 `.png`；底色：`blue` `indigo` `purple` `orange` `teal` `green` `red` `gray` `graphite` |
 | `permissions` | | 只能声明 `"clipboard.read"`（用 `{{clipboard}}` 时必须有）和 `"notifications"`（定时任务可以发通知）；其他权限都从清单推导 |
 | `preferences` | | 见下 |
-| `commands` | 是* | 至少一个（*只带 `mcpServers`、或只提供 `greetings` / `schedules` / `themes` 的插件可以没有） |
+| `commands` | 是* | 至少一个（*只带 `mcpServers`、或只提供 `greetings` / `schedules` / `themes` / `switcher` 的插件可以没有） |
 | `mcpServers` | | 插件带的 MCP 服务器；插件启用时它们的工具变成命令。见 [MCP 服务器](mcp-client.zh-CN.md#插件可以带服务器) |
 | `greetings` | | 空搜索框里显示的文字，见[搜索框寄语](#搜索框寄语) |
 | `schedules` | | 定时运行的脚本，可以发通知，见[定时任务与通知](#定时任务与通知) |
 | `themes` | | 界面主题，可带背景图和生效日期，见[主题](#主题) |
+| `switcher` | | App 切换条：按住修饰键弹出编号的 App，见 [App 切换条](#app-切换条) |
 
 ### 偏好设置
 
@@ -219,6 +221,7 @@ helmp plugins validate ~/Library/Application\ Support/Helmp/plugins/com.example.
 | 在后台定时运行插件目录里的脚本 | `schedules` |
 | 发送通知 | `"permissions": ["notifications"]` |
 | 提供界面主题（并在指定日期自动换上） | `themes`（带 `dates`） |
+| 按住修饰键时显示 App 切换条（需要辅助功能权限） | `switcher` |
 
 自带插件默认启用。你的插件默认停用，启用时 Helmp 记下你确认过的权限；权限变了会再问一次。
 
@@ -352,6 +355,51 @@ helmp plugins validate ~/Library/Application\ Support/Helmp/plugins/com.example.
 - **停用或卸载插件** 后马上回到默认配色。用户的选择仍然记着，重新启用插件后恢复。
 
 主题是一项权限（「提供界面主题」；有主题带 `dates` 时是「提供界面主题，并在指定日期自动换上」）：启用插件时要确认；插件更新后新加了主题或日期，也要重新确认。
+
+## App 切换条
+
+插件可以提供一个 App 切换条（类似 Manico）：**单独按住**一个修饰键（默认 ⌥）一会儿，屏幕中间弹出一排带编号的 App；按住不放再按编号（1…9、0，然后 A…Z）就切到那个 App，没运行的会打开；也可以直接点。松开修饰键收起，按 Esc 也收起。
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "com.example.app-switcher",
+  "name": "App Switcher",
+  "version": "1.0.0",
+  "author": "Example",
+  "preferences": [
+    { "id": "source", "type": "select", "title": "列哪些 App", "default": "running",
+      "options": [
+        { "title": "正在运行的 App", "value": "running" },
+        { "title": "程序坞", "value": "dock" },
+        { "title": "我固定的 App", "value": "pinned" }
+      ] },
+    { "id": "apps", "type": "text", "title": "固定的 App", "placeholder": "Safari, 微信, com.apple.Notes" }
+  ],
+  "switcher": { "modifier": "option", "source": "{{pref.source}}", "apps": "{{pref.apps}}" }
+}
+```
+
+公共插件中心的 [App 切换条](https://github.com/PeterChen1997/helmp-plugins/tree/main/plugins/dev.helmp.app-switcher) 就是这样写的，修饰键也做成了偏好设置。插件可以只有 `switcher`、没有命令。需要 Helmp 0.4.37 及以上（旧版会把 `switcher` 当成不认识的字段，报错不加载）。
+
+| 字段 | 说明 |
+|---|---|
+| `modifier` | 按住哪个修饰键：`option`（默认，左右都算）、`right-option`、`command`、`right-command`、`control` |
+| `source` | 列哪些 App：`running`（正在运行、有程序坞图标的 App，按启动顺序，默认）、`dock`（访达和固定在程序坞里的 App，按程序坞顺序，后面接上其他正在运行的 App）、`pinned`（`apps` 里列的，按列的顺序） |
+| `apps` | 固定的 App，每行或逗号分隔一个：App 名（英文名或中文名都行）、bundle id（`com.apple.Safari`）或 `.app` 路径（可以用 `~`）。`source` 可能是 `pinned` 时必填。找不到的会写在切换条底部 |
+| `delayMs` | 按住多久才弹出，毫秒，100–1000，默认 300 |
+
+`modifier`、`source`、`apps` 可以写字面值，也可以整段写成 `{{pref.<id>}}`，交给用户在「设置 › 插件」里选：`modifier` 和 `source` 要引用 select（选项只能是上表里的值），`apps` 要引用 text。
+
+行为：
+
+- **快速的组合键不会带出切换条。** 只有单独按住那一个修饰键才开始计时；同时按着别的修饰键（⌥⌘、⇧⌥）、计时期间按了别的键（⌥Space 唤起面板、⌥← 跳词）、点了鼠标（⌥ 拖拽），都会取消，要松开再按下才会重新计时。
+- **平时不吞键。** 只在切换条显示期间拦截编号键和 Esc，其余按键照常交给前台 App。切换条不抢焦点。编号按键盘上的物理位置认（与输入法、键盘布局无关）。
+- **最多 36 个**（1…9、0、A…Z），一行十个，第一行对应数字行。
+- **同时只有一个。** 几个已启用的插件都提供了切换条时，取插件 id 排序最前的，其余写进日志。改偏好设置、启用或停用插件后两秒内生效。
+- **需要辅助功能权限**（拦截按键要用）。启用插件时如果还没有，Helmp 会弹出一次系统的授权框；授权后自动生效，不用重启。
+
+切换条是一项权限（「按住修饰键时显示 App 切换条……」）：启用插件时要确认。
 
 ## 定时任务与通知
 

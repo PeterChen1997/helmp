@@ -847,6 +847,8 @@ pub fn register_toggle(
             };
             match signal {
                 Ok(Signal::Pressed(id)) if SUSPENDED.load(Ordering::Relaxed) == 0 => {
+                    // ⌥Space 这类以切换条修饰键开头的快捷键：还没弹出的切换条不再弹出。
+                    crate::switcher::interrupt();
                     match registry.command_for(id) {
                         Some(command) => {
                             crate::trace::log(format!("hotkey {command:?}"));

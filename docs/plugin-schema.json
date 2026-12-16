@@ -81,6 +81,39 @@
       "type": "array",
       "maxItems": 10,
       "items": { "$ref": "#/$defs/theme" }
+    },
+    "switcher": {
+      "description": "App switcher: hold a modifier key alone for a moment to show a numbered row of apps, then press a number or letter to switch to or open one. String fields take a literal value or a whole {{pref.<id>}}. Needs Helmp 0.4.37 or later. See docs/plugins.md#app-switcher.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "$comment": { "description": "Free-form note for humans; ignored." },
+        "modifier": {
+          "description": "Which modifier to hold. Default option. Or {{pref.<id>}} pointing to a select whose options are among these values.",
+          "anyOf": [
+            { "enum": ["option", "right-option", "command", "right-command", "control"] },
+            { "type": "string", "pattern": "^\\s*\\{\\{\\s*pref\\.[A-Za-z0-9_-]+\\s*\\}\\}\\s*$" }
+          ]
+        },
+        "source": {
+          "description": "Which apps to list: running (running apps, in launch order; default), dock (Finder, apps kept in the Dock, then other running apps) or pinned (the apps in `apps`). Or {{pref.<id>}} pointing to a select.",
+          "anyOf": [
+            { "enum": ["running", "dock", "pinned"] },
+            { "type": "string", "pattern": "^\\s*\\{\\{\\s*pref\\.[A-Za-z0-9_-]+\\s*\\}\\}\\s*$" }
+          ]
+        },
+        "apps": {
+          "description": "Pinned apps, one per line or comma-separated: app name (English or localized), bundle id or .app path. Or {{pref.<id>}} pointing to a text preference. Required when source can be pinned.",
+          "type": "string"
+        },
+        "delayMs": {
+          "description": "How long to hold before the switcher appears, in milliseconds. Quick chords such as ⌥Space never show it.",
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 1000,
+          "default": 300
+        }
+      }
     }
   },
   "anyOf": [
@@ -88,7 +121,8 @@
     { "required": ["mcpServers"], "properties": { "mcpServers": { "minProperties": 1 } } },
     { "required": ["greetings"] },
     { "required": ["schedules"], "properties": { "schedules": { "minItems": 1 } } },
-    { "required": ["themes"], "properties": { "themes": { "minItems": 1 } } }
+    { "required": ["themes"], "properties": { "themes": { "minItems": 1 } } },
+    { "required": ["switcher"] }
   ],
   "$defs": {
     "theme": {

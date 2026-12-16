@@ -1,7 +1,7 @@
 //! Provider 注册表。新增模块：在这里加 `mod xxx;`，并在 `all()` 里加一行。
 
 pub mod agents;
-mod apps;
+pub mod apps;
 mod bookmarks;
 mod builtin;
 mod calculator;

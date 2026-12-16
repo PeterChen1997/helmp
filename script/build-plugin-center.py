@@ -31,10 +31,11 @@ REGISTRY_REPO = "https://github.com/PeterChen1997/helmp-plugins"
 DOCS_EN = "https://github.com/PeterChen1997/helmp/blob/HEAD/docs/plugin-center.md"
 DOCS_ZH = "https://github.com/PeterChen1997/helmp/blob/HEAD/docs/plugin-center.zh-CN.md"
 
-# Helmp 自带插件的 id 前缀。注册表里的三个种子插件和 App 内置插件是同一份（同 id），
-# 用户装了 Helmp 就已经有了；卡片上标出来，免得用户以为还要再装一次。
-# 只看前缀即可：dev.helmp.* 命名空间只有维护者能用，第三方插件不会落在这个前缀下。
-BUNDLED_PREFIX = "dev.helmp."
+# Helmp 自带的插件：resources/plugins/ 下的每个目录（与 src/providers/plugins/registry.rs 的 BUNDLED 同源）。
+# 注册表里的同 id 插件用户装了 Helmp 就已经有了；卡片上标出来，免得用户以为还要再装一次。
+# 不能只看 dev.helmp. 前缀：维护者也会在这个命名空间下发不自带的插件（如 App 切换条）。
+BUNDLED_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "resources", "plugins")
+BUNDLED = frozenset(name for name in os.listdir(BUNDLED_DIR) if os.path.isdir(os.path.join(BUNDLED_DIR, name)))
 
 START_MARK = "<!-- plugin-center:start -->"
 END_MARK = "<!-- plugin-center:end -->"
@@ -293,7 +294,7 @@ def render_card(p, icons, is_url):
     out.append(f'              <p class="pc-meta">{meta_html}</p>')
     out.append("            </div>")
     out.append("          </div>")
-    if pid.startswith(BUNDLED_PREFIX):
+    if pid in BUNDLED:
         out.append('          <p class="pc-badge">' + bi("Bundled with Helmp", "Helmp 已自带") + "</p>")
     if p["description"] is not None:
         out.append(f'          <p class="pc-desc">{bi(p["description"]["en"], p["description"]["zh-Hans"])}</p>')
