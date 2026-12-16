@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.37] - 2026-12-16
+
 ### Added
 
 - App switcher for plugins (like Manico): hold ⌥ on its own for a moment and a numbered row of apps appears; keep holding and press a number or letter to switch to that app or open it, or click it. It can list running apps, your Dock or apps you pin. Quick chords such as ⌥Space never show it, and keys are only intercepted while it's on screen. Install "App Switcher" from the Plugin Center; plugin authors use the new `switcher` manifest field (see docs/plugins.md). Needs Accessibility permission.
@@ -846,7 +848,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.36...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.37...HEAD
+[0.4.37]: https://github.com/PeterChen1997/helmp/compare/v0.4.36...v0.4.37
 [0.4.36]: https://github.com/PeterChen1997/helmp/compare/v0.4.35...v0.4.36
 [0.4.35]: https://github.com/PeterChen1997/helmp/compare/v0.4.34...v0.4.35
 [0.4.34]: https://github.com/PeterChen1997/helmp/compare/v0.4.33...v0.4.34
