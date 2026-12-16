@@ -1002,6 +1002,37 @@ pub fn self_test_quit_after_stop(cx: &mut App) -> u128 {
     asked.elapsed().as_millis()
 }
 
+/// 图形自检（`record-real:<秒>`）：不开截图界面，真的录主屏左上角 `w×h` pt 到 `path`，录完返回。
+/// 单测进程没有录屏权限，只能在已授权的 Helmp.app 里量录出来的分辨率和码率（用 ffprobe 看）。
+pub async fn self_test_real(path: &Path, rect: Rect, secs: u64, cx: &mut AsyncApp) -> Result<()> {
+    let (display, scale) = cx
+        .update(|_| {
+            let mtm = objc2::MainThreadMarker::new()?;
+            let screen = objc2_app_kit::NSScreen::mainScreen(mtm)?;
+            Some((objc2_core_graphics::CGMainDisplayID(), screen.backingScaleFactor()))
+        })
+        .context("没有主屏")?;
+    let (events_tx, events_rx) = async_channel::unbounded();
+    let request = sck::Request {
+        display,
+        rect,
+        scale,
+        system_audio: false,
+        microphone: false,
+        path,
+        must_exclude_self: false,
+    };
+    let recorder = sck::start(request, events_tx).await?;
+    cx.background_executor().timer(Duration::from_secs(secs)).await;
+    if let Ok(Some(err)) = recorder.request_stop().recv().await {
+        return Err(err);
+    }
+    match events_rx.recv().await? {
+        sck::Event::Finished => Ok(()),
+        other => anyhow::bail!("{other:?}"),
+    }
+}
+
 fn remove(handle: AnyWindowHandle, cx: &mut App) {
     let _ = handle.update(cx, |_, window, _| window.remove_window());
 }

@@ -11,6 +11,8 @@
 - 中英文输入法切换反复坏过：动到面板激活 / 焦点 / 输入框时，先 `bash script/bundle.sh release`，再跑 `bash script/ime-check.sh`（真实按键，需辅助功能权限）。
 - 剪贴板自动粘贴：同上，跑 `bash script/paste-check.sh`。
 - App 切换条（`src/switcher/`、全局按键监听）：同上，跑 `bash script/switcher-check.sh`；屏幕锁着时面板拿不到焦点，跑不了。
+- 全局快捷键注册（`src/hotkey.rs`、`src/hotkey/conflict.rs`）：跑 `bash script/hotkey-check.sh`（临时程序独占 F19 → 退出后 Helmp 接管）。
+- 录屏编码（`src/capture/record/sck.rs`）：跑 `bash script/record-check.sh`（真录 4 秒，ffprobe 核对像素和关键帧）。两个都要屏幕解锁。
 - 截图、钉图这类窗口交互只做离屏渲染不算验证完，汇报里要写明「待真机验证」。
 
 ## 发版

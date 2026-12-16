@@ -6,6 +6,18 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Screen recordings are sharp again. They were already captured at full Retina resolution, but the system recorder Helmp used encoded them at a very low bitrate (about 0.3 Mbps), so text came out blurry. Helmp now encodes the video itself (H.264 High) at a bitrate that follows the size of the area, around 10 Mbps for an 800 × 500 pt area on a Retina screen.
+- A global shortcut that another app had taken (for example F1 for Screenshot) now works once that app quits. Before, Helmp's registration silently "succeeded" while the other app held the key, so Settings showed no warning and the shortcut stayed dead even after the other app was gone. Now Settings says the shortcut is taken, and Helmp takes it over within a few seconds after the other app quits or lets it go.
+
+### 简体中文
+
+#### 修复
+
+- 录屏不再发糊。画面本来就是按 Retina 实际像素录的，但之前用的系统录制组件码率很低（约 0.3 Mbps），文字边缘糊成一片。现在由 Helmp 自己编码（H.264 High），码率按选区大小算，Retina 屏上 800 × 500 pt 的选区约 10 Mbps。
+- 被别的 App 占过的全局快捷键（比如截图设成 F1），在那个 App 退出后能恢复使用了。之前对方占着时 Helmp 的注册会「假装成功」，设置里不提示，对方退出后快捷键也一直不生效。现在设置里会说明被占用，对方退出或让出后几秒内 Helmp 自动接管。
+
 ## [0.4.37] - 2026-12-16
 
 ### Added

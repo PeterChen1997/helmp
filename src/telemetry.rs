@@ -307,6 +307,20 @@ pub fn capture_permission_missing() {
     track("capture_permission", json!({}));
 }
 
+/// 一条全局快捷键被别的 App 独占、没注册上（之后每 3 秒重试，对方让出就接管）：这是对方占着的预期状态，
+/// 只记 breadcrumb 和 Umami `hotkey_taken`。只带快捷键位名（如 `screenshot-capture`），
+/// 同一条从「生效」变成「被占」只记一次，重试不重复记。
+pub fn hotkey_taken(slot: &'static str) {
+    breadcrumb("hotkey.taken", format!("{slot} 被其他 App 独占，等它让出"));
+    track("hotkey_taken", json!({ "slot": slot }));
+}
+
+/// 被占的全局快捷键在对方让出后重试注册上了：Umami 记 `hotkey_recovered`，只带快捷键位名。
+pub fn hotkey_recovered(slot: &'static str) {
+    breadcrumb("hotkey.recovered", format!("{slot} 已接管"));
+    track("hotkey_recovered", json!({ "slot": slot }));
+}
+
 /// 从剪贴板历史写回一条文本：`mode` 为 `paste` / `copy` / `plain_text`，`formats` 是一起写回的富文本种类
 /// （来自固定表的短名，如 `rtf+html`；没有为 `plain`）。只发这两个枚举，不发内容。
 pub fn clipboard_paste(mode: &'static str, formats: &[&'static str]) {

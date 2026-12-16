@@ -547,6 +547,27 @@ fn self_test(cx: &mut App, window: AnyWindowHandle, launcher: Entity<Launcher>, 
                     .or_else(|| cx.update(providers::notes::self_test_target))
                     .unwrap_or(settings_target);
                 let on_other_window = target != window;
+                // `hid-vk:<虚拟键码>`：从 HID 层按一下这个键（不带修饰键），用来触发全局快捷键
+                // （如 F19 = 80）。只用没有文字的功能键，免得打进别的 App。
+                if let Some(code) = token.strip_prefix("hid-vk:").and_then(|s| s.parse().ok()) {
+                    if let Err(err) = crate::providers::clipboard::macos::post_key_now(code, 0) {
+                        println!("self-test {token}: 发键失败：{err:#}");
+                    }
+                    cx.background_executor().timer(Duration::from_millis(400)).await;
+                    println!("self-test {token}: hotkeys={}", hotkey::describe_active());
+                    continue;
+                }
+                // `record-real:<秒>`：真的录主屏左上角 800×500 pt 到 `$HELMP_SNAPSHOT_DIR/record-real.mp4`。
+                if let Some(secs) = token.strip_prefix("record-real:").and_then(|s| s.parse().ok()) {
+                    let dir = std::env::var_os("HELMP_SNAPSHOT_DIR").unwrap_or_else(|| ".".into());
+                    let path = std::path::Path::new(&dir).join("record-real.mp4");
+                    let rect = capture::geometry::Rect::new(0.0, 0.0, 800.0, 500.0);
+                    match capture::record::self_test_real(&path, rect, secs, cx).await {
+                        Ok(()) => println!("self-test {token}: {}", path.display()),
+                        Err(err) => println!("self-test {token}: 失败：{err:#}"),
+                    }
+                    continue;
+                }
                 // `wait:<秒>`：干等，留给慢操作（如图片 OCR）跑完。
                 if let Some(secs) = token.strip_prefix("wait:").and_then(|s| s.parse().ok()) {
                     cx.background_executor().timer(Duration::from_secs(secs)).await;

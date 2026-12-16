@@ -451,13 +451,55 @@ pub trait Registrar {
     fn unregister(&self, hotkey: HotKey) -> Result<()>;
 }
 
-impl Registrar for GlobalHotKeyManager {
+/// 真正向系统注册的那个：能换成 Carbon 键码的组合独占注册（见 [`conflict::register_exclusive`]：
+/// 别的 App 独占着时立即失败，交给重试；对方退出后接管），媒体键仍交给 global-hotkey。
+/// 按下事件都由 `manager` 装的处理函数按 id 转成 [`GlobalHotKeyEvent`]，所以 `manager` 要活到进程结束。
+struct Carbon {
+    manager: GlobalHotKeyManager,
+    registered: Mutex<BTreeMap<u32, conflict::Registered>>,
+}
+
+impl Registrar for Carbon {
     fn register(&self, hotkey: HotKey) -> Result<()> {
-        GlobalHotKeyManager::register(self, hotkey).map_err(anyhow::Error::from)
+        match conflict::register_exclusive(hotkey) {
+            Some(Ok(registered)) => {
+                self.registered
+                    .lock()
+                    .expect("hotkey refs poisoned")
+                    .insert(hotkey.id(), registered);
+                Ok(())
+            }
+            Some(Err(err)) => {
+                if let conflict::RegisterError::Status(_) = err {
+                    // 不是「被占用」的意外失败：报一次 Sentry（重试每 3 秒一次，不能每次都报）。
+                    static REPORTED: std::sync::Once = std::sync::Once::new();
+                    REPORTED.call_once(|| {
+                        crate::telemetry::report_at(
+                            "hotkey.register",
+                            &anyhow::Error::from(err),
+                            sentry::Level::Warning,
+                        );
+                    });
+                }
+                Err(anyhow::Error::from(err))
+            }
+            None => self.manager.register(hotkey).map_err(anyhow::Error::from),
+        }
     }
 
     fn unregister(&self, hotkey: HotKey) -> Result<()> {
-        GlobalHotKeyManager::unregister(self, hotkey).map_err(anyhow::Error::from)
+        let registered = self
+            .registered
+            .lock()
+            .expect("hotkey refs poisoned")
+            .remove(&hotkey.id());
+        match registered {
+            Some(registered) => match conflict::unregister_exclusive(registered) {
+                0 => Ok(()),
+                status => bail!("UnregisterEventHotKey 失败（OSStatus {status}）"),
+            },
+            None => self.manager.unregister(hotkey).map_err(anyhow::Error::from),
+        }
     }
 }
 
@@ -787,7 +829,10 @@ pub fn register_toggle(
     _window: AnyWindowHandle,
     _launcher: Entity<Launcher>,
 ) -> Result<()> {
-    let manager = GlobalHotKeyManager::new().context("GlobalHotKeyManager::new")?;
+    let manager = Carbon {
+        manager: GlobalHotKeyManager::new().context("GlobalHotKeyManager::new")?,
+        registered: Mutex::new(BTreeMap::new()),
+    };
     let mut registry = Registry::default();
     let wanted_now = wanted(&crate::config::get());
     report(registry.apply(&manager, &wanted_now));
@@ -819,6 +864,7 @@ pub fn register_toggle(
         }
     }
     publish(&registry);
+    track_changes(&Registry::default(), &registry);
 
     let (signals, receiver) = async_channel::unbounded();
     let _ = RECHECK.set(signals.clone());
@@ -863,9 +909,12 @@ pub fn register_toggle(
                     let wanted_now = wanted_while(suspended, &crate::config::get());
                     // 录制期间保留设置窗口里的冲突警示。
                     let issues = suspended.then(|| registry.issues.clone());
+                    let before = registry.clone();
                     report(registry.apply(&manager, &wanted_now));
                     if let Some(issues) = issues {
                         registry.issues = issues;
+                    } else {
+                        track_changes(&before, &registry);
                     }
                     publish(&registry);
                     retry_at = retry_deadline(&registry);
@@ -877,6 +926,50 @@ pub fn register_toggle(
     .detach();
 
     Ok(())
+}
+
+/// 注册结果的变化：哪些命令刚被别的 App 占住（之前生效或没出问题），哪些从被占变回按配置生效。
+/// 重试每 3 秒一次，只在状态变化时各记一次。
+fn occupancy_changes(before: &Registry, after: &Registry) -> (Vec<Command>, Vec<Command>) {
+    let unavailable =
+        |registry: &Registry, command: &Command| matches!(registry.issue(*command), Some(Issue::Unavailable { .. }));
+    let taken = after
+        .issues
+        .keys()
+        .filter(|command| unavailable(after, command) && !unavailable(before, command))
+        .copied()
+        .collect();
+    let recovered = before
+        .issues
+        .keys()
+        .filter(|command| {
+            unavailable(before, command) && after.issue(**command).is_none() && after.get(**command).is_some()
+        })
+        .copied()
+        .collect();
+    (taken, recovered)
+}
+
+fn track_changes(before: &Registry, after: &Registry) {
+    let (taken, recovered) = occupancy_changes(before, after);
+    for command in taken {
+        crate::telemetry::hotkey_taken(slot_name(command));
+    }
+    for command in recovered {
+        crate::trace::log(format!("hotkey {command:?} recovered"));
+        crate::telemetry::hotkey_recovered(slot_name(command));
+    }
+}
+
+/// 快捷键位名（`toggle`、`screenshot-capture`……），埋点和自检里用。
+fn slot_name(command: Command) -> &'static str {
+    match command {
+        Command::Toggle => "toggle",
+        _ => EXTENSION_SHORTCUTS
+            .iter()
+            .find(|shortcut| shortcut.command == command)
+            .map_or("other", |shortcut| shortcut.slot),
+    }
 }
 
 /// 有绑定被其他 App 占用时重试。正常运行时只等待事件。
@@ -1176,6 +1269,48 @@ mod tests {
         );
         assert_eq!(registry.get(Command::Scope("clipboard")), None);
         assert_eq!(fake.registered.borrow().len(), 1);
+    }
+
+    #[test]
+    fn hotkey_taken_by_another_app_is_taken_over_once_it_quits() {
+        // 用户反馈：F1 被别的 App 占过，那个 App 退出后 Helmp 的 F1 截图还是不能用。
+        // 被占时必须记成 Unavailable（设置里提示、触发每 3 秒的重试），对方一退出，重试就要注册上；
+        // 埋点只在状态变化时各记一次，不能每次重试都记。
+        let capture = Command::RunItem {
+            id: "screenshot:clipboard",
+            query: "截图",
+        };
+        let f1 = parse("f1").unwrap();
+        let wanted = [want(capture, "f1")];
+        let held = Fake {
+            taken: vec![f1],
+            ..Fake::default()
+        };
+        let mut registry = Registry::default();
+        registry.apply(&held, &wanted);
+        assert_eq!(registry.get(capture), None);
+        assert!(matches!(registry.issue(capture), Some(Issue::Unavailable { .. })));
+        assert!(registry.has_unavailable(), "被占着就得继续重试");
+        assert_eq!(occupancy_changes(&Registry::default(), &registry), (vec![capture], vec![]));
+
+        // 还被占着时重试：状态没变，不再记一次「被占」。
+        let before = registry.clone();
+        registry.apply(&held, &wanted);
+        assert_eq!(occupancy_changes(&before, &registry), (vec![], vec![]));
+
+        // 对方退出：下一次重试注册上，提示消失，不再重试。
+        let freed = Fake {
+            taken: vec![],
+            registered: RefCell::new(held.registered.borrow().clone()),
+        };
+        let before = registry.clone();
+        registry.apply(&freed, &wanted);
+        assert_eq!(registry.get(capture), Some(f1));
+        assert_eq!(registry.issue(capture), None);
+        assert!(!registry.has_unavailable());
+        assert_eq!(occupancy_changes(&before, &registry), (vec![], vec![capture]));
+        assert_eq!(slot_name(capture), "screenshot-capture");
+        assert_eq!(slot_name(Command::Toggle), "toggle");
     }
 
     #[test]

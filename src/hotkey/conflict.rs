@@ -478,6 +478,71 @@ fn carbon_modifiers(mods: Modifiers) -> u32 {
     out
 }
 
+/// Helmp 真正生效的一条全局热键（Carbon 的 `EventHotKeyRef`）。只在主线程注册 / 注销。
+#[derive(Debug)]
+pub struct Registered(*mut c_void);
+
+// SAFETY: 只是个不透明句柄；注册表跨线程搬动它，但所有 Carbon 调用都在主线程上做。
+unsafe impl Send for Registered {}
+
+/// 向系统**独占**注册一条全局热键，按下时由 global-hotkey 装的处理函数按 `hotkey.id()` 转成事件。
+///
+/// 必须独占：普通注册（global-hotkey 的做法）在别的 App 独占着这个组合时也返回成功，
+/// 可按键归对方，对方退出后 Helmp 这条也不会生效——设置里不报冲突，也不会重试（实测）。
+/// 独占注册此时会失败（`Err(Taken)`），交给注册表每 3 秒重试，对方一退出就接管。
+///
+/// 换不成 Carbon 键码的键（媒体键）返回 `None`，由调用方交给 global-hotkey。
+pub fn register_exclusive(hotkey: HotKey) -> Option<Result<Registered, RegisterError>> {
+    let vk = carbon_keycode(hotkey.key)?;
+    let id = EventHotKeyId {
+        // 与 global-hotkey 一致（它的处理函数只认 id，签名不影响分发）。
+        signature: u32::from_be_bytes(*b"htrs"),
+        id: hotkey.id(),
+    };
+    let mut registered: *mut c_void = std::ptr::null_mut();
+    // SAFETY: 参数都是值类型；`registered` 是有效的输出指针。
+    let status = unsafe {
+        RegisterEventHotKey(
+            u32::from(vk),
+            carbon_modifiers(hotkey.mods),
+            id,
+            GetApplicationEventTarget(),
+            EVENT_HOT_KEY_EXCLUSIVE,
+            &mut registered,
+        )
+    };
+    Some(match status {
+        0 => Ok(Registered(registered)),
+        EVENT_HOT_KEY_EXISTS_ERR => Err(RegisterError::Taken),
+        other => Err(RegisterError::Status(other)),
+    })
+}
+
+/// 注销 [`register_exclusive`] 注册的热键，返回 OSStatus。
+pub fn unregister_exclusive(registered: Registered) -> i32 {
+    // SAFETY: 句柄来自 RegisterEventHotKey，按值拿走保证只注销一次。
+    unsafe { UnregisterEventHotKey(registered.0) }
+}
+
+/// [`register_exclusive`] 失败的原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RegisterError {
+    /// 别的 App 独占着（`eventHotKeyExistsErr`）。
+    Taken,
+    Status(i32),
+}
+
+impl std::fmt::Display for RegisterError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RegisterError::Taken => f.write_str("被其他 App 独占（eventHotKeyExistsErr）"),
+            RegisterError::Status(status) => write!(f, "RegisterEventHotKey 失败（OSStatus {status}）"),
+        }
+    }
+}
+
+impl std::error::Error for RegisterError {}
+
 /// 独占注册一次再立即注销，判断组合是否被其他 App 占用。主线程调用。
 ///
 /// Helmp 自己注册着的组合直接算空闲（录制时全局热键是挂起的，这只是防挂起还没生效的那一瞬；
