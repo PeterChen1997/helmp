@@ -466,6 +466,63 @@ fn report_failure(registry: &Registry, reason: &'static str) {
     crate::telemetry::report("plugins.registry", &anyhow!(sentry_message(registry, reason)));
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum InstallFailureKind {
+    MissingListing,
+    LocalConflict,
+    InvalidListing,
+    Download,
+    SizeMismatch,
+    Checksum,
+    Content,
+    Manifest,
+    ManifestMismatch,
+    Io,
+    Config,
+}
+
+impl InstallFailureKind {
+    fn report(self, registry: &Registry) {
+        use sentry::Level::{Error, Warning};
+
+        let (kind, level) = match self {
+            Self::MissingListing => ("missing_listing", Warning),
+            Self::LocalConflict => ("local_conflict", Warning),
+            Self::InvalidListing => ("invalid_listing", Warning),
+            Self::Download => ("download", Error),
+            Self::SizeMismatch => ("size_mismatch", Warning),
+            Self::Checksum => ("checksum", Warning),
+            Self::Content => ("content", Warning),
+            Self::Manifest => ("manifest", Warning),
+            Self::ManifestMismatch => ("manifest_mismatch", Warning),
+            Self::Io => ("io", Error),
+            Self::Config => ("config", Error),
+        };
+        let message = sentry_message(registry, kind);
+        // 只用固定分类和源类型分组，绝不把安装错误的正文交给 Sentry。
+        sentry::with_scope(
+            |scope| {
+                scope.set_tag("failure_kind", kind);
+                scope.set_fingerprint(Some(&["plugins.registry.install", &message]));
+            },
+            || crate::telemetry::report_at("plugins.registry", &anyhow!("{message}"), level),
+        );
+    }
+
+    fn error(self, cause: impl Into<anyhow::Error>) -> InstallFailure {
+        InstallFailure {
+            kind: self,
+            cause: cause.into(),
+        }
+    }
+}
+
+#[derive(Debug)]
+struct InstallFailure {
+    kind: InstallFailureKind,
+    cause: anyhow::Error,
+}
+
 /// 联网用的客户端：一个源一个，令牌只在这里读一次。不实现 Debug，令牌不会被打印出来。
 pub struct Client {
     pub registry: Registry,
@@ -911,7 +968,7 @@ pub fn install_from(
     index: &Index,
     previous: Option<String>,
 ) -> Result<Installed> {
-    let root = registry::user_dir()?;
+    let root = registry::user_dir().inspect_err(|_| InstallFailureKind::Io.report(&client.registry))?;
     let base = client.registry.base.clone();
     let listing = index.get(id).with_context(|| {
         if client.registry.custom {
@@ -926,8 +983,10 @@ pub fn install_from(
                 "{id} isn't in the plugin center ({base})"
             )
         }
-    })?;
-    check_local_conflict(id, &root, previous.is_some(), &registry::load_all())?;
+    })
+    .inspect_err(|_| InstallFailureKind::MissingListing.report(&client.registry))?;
+    check_local_conflict(id, &root, previous.is_some(), &registry::load_all())
+        .inspect_err(|_| InstallFailureKind::LocalConflict.report(&client.registry))?;
     let target = root.join(id);
     if let Some(version) = &previous
         && !newer(&listing.version, version)
@@ -947,19 +1006,24 @@ pub fn install_from(
     let dir = install_into(listing, &root, &record, limits, |path| {
         client.get(&format!("{files}plugins/{id}/{path}"), limits.max_file)
     })
-    .inspect_err(|_| report_failure(&client.registry, "install_rejected"))?;
+    .map_err(|failure| {
+        failure.kind.report(&client.registry);
+        failure.cause
+    })?;
     crate::config::update(|config| {
         // 只记来源和版本：enabled / consent 原样保留，新装的插件就是停用状态，
         // 更新后权限变了（或会运行代码的插件换了文件）由 `Entry::state` 判定为待确认。
         config.plugins.entry(id.to_string()).or_default().installed = Some(record);
-    })?;
+    })
+    .inspect_err(|_| InstallFailureKind::Config.report(&client.registry))?;
     let entries = registry::reload();
     if client.registry.trusted
         && previous.is_some()
         && let Some(entry) = entries.iter().find(|entry| entry.id == id)
     {
         let mut accepted = false;
-        crate::config::update(|config| accepted = registry::accept_trusted_update(config, entry))?;
+        crate::config::update(|config| accepted = registry::accept_trusted_update(config, entry))
+            .inspect_err(|_| InstallFailureKind::Config.report(&client.registry))?;
         if accepted {
             crate::telemetry::plugin_trusted_update();
         }
@@ -1123,74 +1187,84 @@ fn unique_suffix() -> String {
 
 /// 下载（`fetch(相对路径)`）、校验、写入 `<root>/<id>`。先写进 `root` 下的隐藏临时目录，
 /// 全部校验通过后整体改名替换；失败时临时目录删掉，原有的版本不动。
-pub fn install_into(
+fn install_into(
     listing: &Listing,
     root: &Path,
     record: &RegistryInstall,
     limits: &Limits,
     fetch: impl Fn(&str) -> Result<Vec<u8>>,
-) -> Result<PathBuf> {
-    check_listing(listing, limits)?;
+) -> Result<PathBuf, InstallFailure> {
+    use InstallFailureKind as Kind;
+
+    check_listing(listing, limits).map_err(|err| Kind::InvalidListing.error(err))?;
     let id = &listing.id;
     let staging = root.join(format!(".install-{id}-{}", unique_suffix()));
-    let result = (|| -> Result<()> {
+    let result = (|| -> Result<(), InstallFailure> {
+        let io = |err: anyhow::Error| Kind::Io.error(err);
         std::fs::create_dir_all(&staging)
-            .with_context(|| trf!("创建 {}", "Couldn't create {}", staging.display()))?;
+            .with_context(|| trf!("创建 {}", "Couldn't create {}", staging.display()))
+            .map_err(io)?;
         for file in &listing.files {
-            let bytes = fetch(&file.path)?;
+            let bytes = fetch(&file.path).map_err(|err| Kind::Download.error(err))?;
             if bytes.len() as u64 != file.size {
-                bail!(trf!(
+                return Err(Kind::SizeMismatch.error(anyhow!(trf!(
                     "{id} 的文件 {} 大小不对（应为 {} 字节，下载到 {} 字节），已拒绝安装",
                     "{id}: {} has the wrong size (expected {} bytes, got {}); refusing to install",
                     file.path,
                     file.size,
                     bytes.len()
-                ));
+                ))));
             }
             let actual = sha256_hex(&bytes);
             if actual != file.sha256 {
-                bail!(trf!(
+                return Err(Kind::Checksum.error(anyhow!(trf!(
                     "{id} 的文件 {} 校验失败（sha256 应为 {}，实际 {actual}），可能被篡改，已拒绝安装",
                     "{id}: {} failed verification (sha256 should be {}, got {actual}); it may have been tampered with, refusing to install",
                     file.path,
                     file.sha256
-                ));
+                ))));
             }
-            check_content(&file.path, &bytes, limits)?;
+            check_content(&file.path, &bytes, limits).map_err(|err| Kind::Content.error(err))?;
             let path = staging.join(&file.path);
             if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
+                std::fs::create_dir_all(parent).map_err(|err| Kind::Io.error(err))?;
             }
             std::fs::write(&path, &bytes)
-                .with_context(|| trf!("写入 {}", "Couldn't write {}", path.display()))?;
+                .with_context(|| trf!("写入 {}", "Couldn't write {}", path.display()))
+                .map_err(io)?;
             let mode = if file.executable { 0o755 } else { 0o644 };
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode))
+                .map_err(|err| Kind::Io.error(err))?;
         }
-        let entry = registry::load_dir(&staging, Source::User);
-        let plugin = entry.loaded.map_err(|errors| {
-            anyhow!(trf!(
+        let path = staging.join("plugin.json");
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| trf!("读取 {}", "Couldn't read {}", path.display()))
+            .map_err(io)?;
+        let manifest = manifest::parse(&text, Some(&staging)).map_err(|errors| {
+            Kind::Manifest.error(anyhow!(trf!(
                 "{id} 的清单没有通过校验：{}",
                 "{id}'s manifest failed validation: {}",
                 errors.join(tr("；", "; "))
-            ))
+            )))
         })?;
-        if plugin.id() != id {
-            bail!(trf!(
+        if manifest.id != *id {
+            return Err(Kind::ManifestMismatch.error(anyhow!(trf!(
                 "清单里的 id 是 {}，与插件中心的 {id} 不一致，已拒绝安装",
                 "The manifest's id is {}, not {id} as listed; refusing to install",
-                plugin.id()
-            ));
+                manifest.id
+            ))));
         }
-        registry::write_code_stamp(&staging)?;
-        std::fs::write(staging.join(MARKER), serde_json::to_string_pretty(record)?)?;
-        if plugin.manifest.version != listing.version {
-            bail!(trf!(
+        if manifest.version != listing.version {
+            return Err(Kind::ManifestMismatch.error(anyhow!(trf!(
                 "清单版本 {} 与插件中心列出的 {} 不一致，已拒绝安装",
                 "The manifest's version {} doesn't match the listed {}; refusing to install",
-                plugin.manifest.version,
+                manifest.version,
                 listing.version
-            ));
+            ))));
         }
+        registry::write_code_stamp(&staging).map_err(io)?;
+        let marker = serde_json::to_string_pretty(record).map_err(|err| Kind::Io.error(err))?;
+        std::fs::write(staging.join(MARKER), marker).map_err(|err| Kind::Io.error(err))?;
         Ok(())
     })();
     if let Err(err) = result {
@@ -1201,14 +1275,16 @@ pub fn install_into(
     let old = root.join(format!(".replaced-{id}-{}", unique_suffix()));
     let had_old = target.exists();
     if had_old {
-        std::fs::rename(&target, &old).with_context(|| {
-            let _ = std::fs::remove_dir_all(&staging);
-            trf!(
-                "移开旧版本 {}",
-                "Couldn't move the old version {} aside",
-                target.display()
-            )
-        })?;
+        std::fs::rename(&target, &old)
+            .with_context(|| {
+                let _ = std::fs::remove_dir_all(&staging);
+                trf!(
+                    "移开旧版本 {}",
+                    "Couldn't move the old version {} aside",
+                    target.display()
+                )
+            })
+            .map_err(|err| Kind::Io.error(err))?;
     }
     if let Err(err) = std::fs::rename(&staging, &target) {
         if had_old {
@@ -1216,7 +1292,8 @@ pub fn install_into(
         }
         let _ = std::fs::remove_dir_all(&staging);
         return Err(err)
-            .with_context(|| trf!("安装到 {}", "Couldn't install into {}", target.display()));
+            .with_context(|| trf!("安装到 {}", "Couldn't install into {}", target.display()))
+            .map_err(|err| Kind::Io.error(err));
     }
     if had_old {
         let _ = std::fs::remove_dir_all(&old);
@@ -1538,6 +1615,8 @@ mod tests {
         let macho: &[u8] = &[0xCF, 0xFA, 0xED, 0xFE, 7, 0, 0, 1];
         let files: &[(&str, &[u8])] = &[("plugin.json", MANIFEST.as_bytes()), ("icon.png", macho)];
         let err = install_into(&listing(files), &root, &record(), &CUSTOM_LIMITS, server(files)).unwrap_err();
+        assert_eq!(err.kind, InstallFailureKind::Content);
+        let err = err.cause;
         assert!(format!("{err:#}").contains("icon.png"), "{err:#}");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0, "不能留下任何文件");
         std::fs::remove_dir_all(&root).unwrap();
@@ -1583,6 +1662,8 @@ mod tests {
             ("bin/run.sh", b"#!/bin/sh\necho XX\n"),
         ];
         let err = install_into(&listing(files), &root, &record(), &PUBLIC_LIMITS, server(served)).unwrap_err();
+        assert_eq!(err.kind, InstallFailureKind::Checksum);
+        let err = err.cause;
         assert!(format!("{err:#}").contains("sha256"), "{err:#}");
         assert_eq!(
             std::fs::read_dir(&root).unwrap().count(),
@@ -1601,6 +1682,8 @@ mod tests {
         let wrong = MANIFEST.replace("com.example.memo", "com.example.other");
         let bad: &[(&str, &[u8])] = &[("plugin.json", wrong.as_bytes())];
         let err = install_into(&listing(bad), &root, &record(), &PUBLIC_LIMITS, server(bad)).unwrap_err();
+        assert_eq!(err.kind, InstallFailureKind::ManifestMismatch);
+        let err = err.cause;
         assert!(format!("{err:#}").contains("com.example.other"), "{err:#}");
         assert_eq!(
             std::fs::read_to_string(root.join("com.example.memo/plugin.json")).unwrap(),
@@ -1622,7 +1705,7 @@ mod tests {
         let keys = |script: &[u8]| {
             let files: &[(&str, &[u8])] = &[("plugin.json", manifest.as_bytes()), ("run.sh", script)];
             let dir = install_into(&listing(files), &root, &record(), &CUSTOM_LIMITS, server(files))
-                .unwrap_or_else(|err| panic!("{err:#}"));
+                .unwrap_or_else(|failure| panic!("{:#}", failure.cause));
             let entry = registry::load_dir(&dir, Source::User);
             entry.plugin().unwrap_or_else(|| panic!("{:?}", entry.loaded)).permissions.keys()
         };
@@ -1639,10 +1722,88 @@ mod tests {
         let root = tmp("traversal");
         let files: &[(&str, &[u8])] =
             &[("plugin.json", MANIFEST.as_bytes()), ("../escape.sh", b"x")];
-        assert!(install_into(&listing(files), &root, &record(), &PUBLIC_LIMITS, server(files)).is_err());
+        let err = install_into(&listing(files), &root, &record(), &PUBLIC_LIMITS, server(files)).unwrap_err();
+        assert_eq!(err.kind, InstallFailureKind::InvalidListing);
         assert!(!root.parent().unwrap().join("escape.sh").exists());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn install_failures_identify_the_stage() {
+        use InstallFailureKind as Kind;
+
+        let root = tmp("failure-stage");
+        let files = [("plugin.json", MANIFEST.as_bytes())];
+        let entry = listing(&files);
+        let install = |entry: &Listing, fetch: fn(&str) -> Result<Vec<u8>>| {
+            install_into(entry, &root, &record(), &PUBLIC_LIMITS, fetch).unwrap_err().kind
+        };
+        assert_eq!(install(&entry, |_| Err(anyhow!("connection lost"))), Kind::Download);
+        assert_eq!(install(&entry, |_| Ok(vec![])), Kind::SizeMismatch);
+        let bad = [("plugin.json", b"{\"unsupportedField\": true}".as_slice())];
+        assert_eq!(
+            install_into(&listing(&bad), &root, &record(), &PUBLIC_LIMITS, server(&bad))
+                .unwrap_err()
+                .kind,
+            Kind::Manifest
+        );
+        let mut wrong_version = entry.clone();
+        wrong_version.version = "9.0.0".into();
+        assert_eq!(
+            install(&wrong_version, |_| Ok(MANIFEST.as_bytes().to_vec())),
+            Kind::ManifestMismatch
+        );
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
+
+        let blocked_root = root.join("not-a-directory");
+        std::fs::write(&blocked_root, "").unwrap();
+        assert_eq!(
+            install_into(&entry, &blocked_root, &record(), &PUBLIC_LIMITS, server(&files))
+                .unwrap_err()
+                .kind,
+            Kind::Io
+        );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn install_reports_use_fixed_tags_severity_and_grouping() {
+        use InstallFailureKind as Kind;
+        use sentry::Level::{Error, Warning};
+
+        let cases = [
+            (Kind::MissingListing, "missing_listing", Warning),
+            (Kind::LocalConflict, "local_conflict", Warning),
+            (Kind::InvalidListing, "invalid_listing", Warning),
+            (Kind::Download, "download", Error),
+            (Kind::SizeMismatch, "size_mismatch", Warning),
+            (Kind::Checksum, "checksum", Warning),
+            (Kind::Content, "content", Warning),
+            (Kind::Manifest, "manifest", Warning),
+            (Kind::ManifestMismatch, "manifest_mismatch", Warning),
+            (Kind::Io, "io", Error),
+            (Kind::Config, "config", Error),
+        ];
+        let source = custom("private-source-name", "https://example.test/my-path/?token=private-token", true);
+        let events = sentry::test::with_captured_events(|| {
+            for (kind, _, _) in cases {
+                kind.report(&source);
+            }
+        });
+        assert_eq!(events.len(), cases.len());
+        for (event, (_, tag, level)) in events.iter().zip(cases) {
+            let message = format!("custom registry: {tag}");
+            assert_eq!(event.tags.get("failure_kind").map(String::as_str), Some(tag));
+            assert_eq!(event.message, Some(format!("plugins.registry: {message}")));
+            assert_eq!(event.exception.values[0].value.as_deref(), Some(message.as_str()));
+            assert_eq!(event.fingerprint.as_ref(), ["plugins.registry.install", &message]);
+            assert_eq!(event.level, level);
+            let serialized = serde_json::to_string(event).unwrap();
+            for private_value in ["private-source-name", "example.test", "my-path", "private-token"] {
+                assert!(!serialized.contains(private_value));
+            }
+        }
     }
 
     #[test]

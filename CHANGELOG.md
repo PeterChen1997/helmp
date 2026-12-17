@@ -6,6 +6,16 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Plugin Center diagnostics now identify where an installation failed. Sentry records a fixed failure category and reports validation rejections as warnings.
+
+### 简体中文
+
+#### 修复
+
+- 插件中心的安装诊断现在能区分失败阶段。Sentry 只记录固定的失败分类，校验拦截按警告上报。
+
 ## [0.4.38] - 2026-12-17
 
 ### Fixed
