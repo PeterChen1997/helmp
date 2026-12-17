@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.39] - 2026-12-17
+
 ### Fixed
 
 - Plugin Center diagnostics now identify where an installation failed. Sentry records a fixed failure category and reports validation rejections as warnings.
@@ -872,7 +874,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.38...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.39...HEAD
+[0.4.39]: https://github.com/PeterChen1997/helmp/compare/v0.4.38...v0.4.39
 [0.4.38]: https://github.com/PeterChen1997/helmp/compare/v0.4.37...v0.4.38
 [0.4.37]: https://github.com/PeterChen1997/helmp/compare/v0.4.36...v0.4.37
 [0.4.36]: https://github.com/PeterChen1997/helmp/compare/v0.4.35...v0.4.36
