@@ -6,6 +6,8 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.4.40] - 2026-12-24
+
 ### Fixed
 
 - Launch at login no longer stops working after another copy of Helmp has been opened. macOS stores one path per app identifier and repoints it to whichever copy last checked the login item, so a copy that was later deleted left nothing to start at login. Now only the Helmp in your Applications folder checks it, and it restores its own path every time it starts.
@@ -884,7 +886,8 @@ Helmp 的第一个公开构建：已用 Developer ID 签名并通过 Apple 公�
 
 - 旧的开发版存在钥匙串里的 API Key，正式签名的版本可能读不出来。现在会说明原因；到「设置 › 模型」重新保存一次 Key，会先删掉旧的钥匙串条目再新建。
 
-[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.39...HEAD
+[Unreleased]: https://github.com/PeterChen1997/helmp/compare/v0.4.40...HEAD
+[0.4.40]: https://github.com/PeterChen1997/helmp/compare/v0.4.39...v0.4.40
 [0.4.39]: https://github.com/PeterChen1997/helmp/compare/v0.4.38...v0.4.39
 [0.4.38]: https://github.com/PeterChen1997/helmp/compare/v0.4.37...v0.4.38
 [0.4.37]: https://github.com/PeterChen1997/helmp/compare/v0.4.36...v0.4.37
