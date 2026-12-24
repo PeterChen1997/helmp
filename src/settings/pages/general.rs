@@ -267,9 +267,7 @@ impl SettingsView {
                 self.login_error = Some(format!("{err:#}"));
             }
         }
-        if system::running_from_bundle() {
-            self.login_status = Some(system::login_item_status());
-        }
+        self.login_status = system::installed_login_item_status();
         cx.notify();
     }
 }

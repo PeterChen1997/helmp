@@ -26,7 +26,10 @@ pub enum LoginItemStatus {
     NotFound,
 }
 
-pub fn login_item_status() -> LoginItemStatus {
+/// 查询登录项状态。注意它不是只读的：系统按 bundle id 记登录项，谁来查，就把登记的路径改成谁的 `.app`。
+/// 开发包查一次，「开机时自动启动」就指到 target/ 里去了，那份删掉后开机什么都不会启动。
+/// 所以没有用户操作时要走 [`installed_login_item_status`]。
+fn login_item_status() -> LoginItemStatus {
     // SAFETY: 只读查询，主 App 服务对象由系统管理。
     let status = unsafe { SMAppService::mainAppService().status() };
     match status {
@@ -37,8 +40,63 @@ pub fn login_item_status() -> LoginItemStatus {
     }
 }
 
+/// 登录项状态，只有装在「应用程序」里、正常运行的 Helmp 才查；开发包、临时副本、自检和隔离运行返回 None。
+pub fn installed_login_item_status() -> Option<LoginItemStatus> {
+    let bundle = PathBuf::from(NSBundle::mainBundle().bundlePath().to_string());
+    let home = crate::paths::home_dir().ok();
+    owns_login_item(&bundle, home.as_deref(), isolated_run()).then(login_item_status)
+}
+
+fn owns_login_item(bundle: &Path, home: Option<&Path>, isolated: bool) -> bool {
+    !isolated
+        && bundle.extension().is_some_and(|ext| ext == "app")
+        && (bundle.starts_with("/Applications")
+            || home.is_some_and(|home| bundle.starts_with(home.join("Applications"))))
+}
+
+/// 图形自检、演练，或者换了数据目录：在测试，不是用户在用。
+fn isolated_run() -> bool {
+    crate::effects::dry_run()
+        || std::env::vars_os().any(|(name, _)| {
+            let name = name.to_string_lossy();
+            name.starts_with("HELMP_SELF_TEST") || name == "HELMP_DATA_DIR"
+        })
+}
+
+/// 启动时查一次登录项，让系统把登记的路径改回这一份：别的副本可能已经把它指走了。
+/// 开关开着、系统那边却没启用时上报（用户可能在系统设置里关了，不替用户重新打开）。
+pub fn refresh_login_item(cx: &gpui_kit::App) {
+    if !crate::config::get().general.launch_at_login {
+        return;
+    }
+    // 要和系统服务来回几十毫秒，不占主线程。
+    cx.background_executor()
+        .spawn(async {
+            if let Some(status) = installed_login_item_status()
+                && status != LoginItemStatus::Enabled
+            {
+                eprintln!("helmp: 开机自动启动已打开，但系统登录项状态是 {status:?}");
+                crate::telemetry::login_item_inactive(match status {
+                    LoginItemStatus::RequiresApproval => "requires_approval",
+                    LoginItemStatus::NotRegistered => "not_registered",
+                    LoginItemStatus::Enabled | LoginItemStatus::NotFound => "not_found",
+                });
+            }
+        })
+        .detach();
+}
+
 /// 注册 / 注销「开机时自动启动」。失败时返回给界面显示的原因。
 pub fn set_launch_at_login(enabled: bool) -> Result<()> {
+    if isolated_run() {
+        bail!(
+            "{}",
+            tr(
+                "自检、演练或换了数据目录时不改系统登录项",
+                "Login items aren't changed during self-tests, dry runs or with a custom data folder."
+            )
+        );
+    }
     if !running_from_bundle() {
         bail!(
             "{}",
@@ -105,6 +163,25 @@ mod tests {
         // 从 target/ 运行时必须识别出来，界面才能说明登录项为什么开不了，而不是静默失败。
         assert!(!running_from_bundle());
         assert!(set_launch_at_login(true).is_err());
+    }
+
+    #[test]
+    fn only_the_installed_app_touches_the_login_item() {
+        // 查询登录项会把系统登记的路径改成查询者自己。12-15 用开发包开过设置窗口，登记指到了 target/，
+        // 那份删掉后用户每次开机 Helmp 都不启动。所以开发包、临时副本和隔离运行都不能查。
+        let home = Some(Path::new("/Users/me"));
+        let owns = |path: &str, isolated| owns_login_item(Path::new(path), home, isolated);
+        assert!(owns("/Applications/Helmp.app", false));
+        assert!(owns("/Users/me/Applications/Helmp.app", false));
+        for path in [
+            "/Users/me/code/helep/target/release/Helmp.app",
+            "/Users/me/Downloads/Helmp.app",
+            "/ApplicationsEvil/Helmp.app",
+            "/Applications/helmp",
+        ] {
+            assert!(!owns(path, false), "{path}");
+        }
+        assert!(!owns("/Applications/Helmp.app", true), "用正式版跑自检也不能动");
     }
 
     #[test]

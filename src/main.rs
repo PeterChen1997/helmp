@@ -150,6 +150,7 @@ fn run_gui(engine: Engine) {
                 // 插件提供的 App 切换条：按住修饰键弹出（见 src/switcher）。
                 switcher::start(cx);
                 onboarding::maybe_show(cx);
+                settings::system::refresh_login_item(cx);
                 deeplink::install(links, cx);
                 // coding agent 经 `helmp mcp` 请求执行有副作用的操作时，在面板里问用户（见 src/mcp/ipc.rs）。
                 mcp::ipc::serve(cx);

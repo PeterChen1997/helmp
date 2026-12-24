@@ -6,6 +6,16 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Launch at login no longer stops working after another copy of Helmp has been opened. macOS stores one path per app identifier and repoints it to whichever copy last checked the login item, so a copy that was later deleted left nothing to start at login. Now only the Helmp in your Applications folder checks it, and it restores its own path every time it starts.
+
+### 简体中文
+
+#### 修复
+
+- 打开过另一份 Helmp 之后，「开机时自动启动」不会再失效。系统按 App 标识只记一个路径，哪一份最后查询过登录项，路径就指向哪一份；那一份被删掉后，开机就什么都不启动。现在只有「应用程序」文件夹里的 Helmp 会查询，并且每次启动都会把路径改回自己。
+
 ## [0.4.39] - 2026-12-17
 
 ### Fixed

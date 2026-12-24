@@ -321,6 +321,12 @@ pub fn hotkey_recovered(slot: &'static str) {
     track("hotkey_recovered", json!({ "slot": slot }));
 }
 
+/// 「开机时自动启动」开着，系统登录项却没启用（启动时查一次）：Umami 记 `login_item_inactive`，只带状态短名。
+pub fn login_item_inactive(status: &'static str) {
+    breadcrumb("login_item.inactive", format!("系统登录项状态 {status}"));
+    track("login_item_inactive", json!({ "status": status }));
+}
+
 /// 从剪贴板历史写回一条文本：`mode` 为 `paste` / `copy` / `plain_text`，`formats` 是一起写回的富文本种类
 /// （来自固定表的短名，如 `rtf+html`；没有为 `plain`）。只发这两个枚举，不发内容。
 pub fn clipboard_paste(mode: &'static str, formats: &[&'static str]) {

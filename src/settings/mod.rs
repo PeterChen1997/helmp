@@ -389,7 +389,7 @@ impl SettingsView {
             selected_ignored_app: None,
             error: None,
             login_error: None,
-            login_status: system::running_from_bundle().then(system::login_item_status),
+            login_status: system::installed_login_item_status(),
             app_paths: Default::default(),
             icon_refresh_pending: false,
             scroll: ScrollHandle::new(),
