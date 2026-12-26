@@ -91,18 +91,13 @@ fn read(pasteboard: &dyn Pasteboard, skip_concealed: bool, record_images: bool) 
         if !record_images {
             return Read::Ignored("不记录图片和文件");
         }
-        // Finder 提供的是引用。只读普通文件的大小，文件夹不递归扫描。
-        let mut file_bytes = 0u64;
-        let mut path_bytes = 0u64;
-        for path in &files {
-            path_bytes += path.to_string_lossy().len() as u64;
-            let bytes = std::fs::metadata(path)
-                .ok()
-                .filter(|metadata| metadata.is_file())
-                .map_or(0, |metadata| metadata.len());
-            file_bytes = file_bytes.saturating_add(bytes);
-        }
-        let bytes = file_bytes.max(path_bytes + files.len() as u64 - 1);
+        // 历史里只存路径，所以上限只算路径：文件本身多大都照记（以前按文件大小算，
+        // 复制一个大 zip 会被悄悄丢掉，用户从历史里贴出来的是上一条文字）。
+        let path_bytes: u64 = files
+            .iter()
+            .map(|path| path.to_string_lossy().len() as u64)
+            .sum();
+        let bytes = path_bytes + files.len() as u64 - 1;
         if bytes > MAX_BYTES {
             return Read::Oversize {
                 kind: "files",
@@ -398,27 +393,34 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn finder_copy_logs_oversized_files_without_reading_their_contents() {
-        let dir = super::super::store::tests::TempDir::new("oversize");
-        let path = dir.0.join("large-file");
+    fn large_files_are_recorded_because_only_their_paths_are_stored() {
+        // 历史里存的是路径，文件多大都不占地方。按文件大小丢掉的话，复制一个大 zip 后历史里没有它，
+        // 用户回车贴出来的是上一条文字。
+        let dir = super::super::store::tests::TempDir::new("large-file");
+        let path = dir.0.join("backup.zip");
         let file = std::fs::File::create(&path).unwrap();
-        file.set_len(MAX_BYTES).unwrap();
+        file.set_len(MAX_BYTES * 20).unwrap();
 
         let pb = FakePasteboard::default();
-        pb.set_text("large-file", &["public.file-url"]);
+        pb.set_text("backup.zip", &["public.file-url"]);
         *pb.files.borrow_mut() = vec![path.clone()];
         assert_eq!(
             read(&pb, true, true),
             Read::Clip(NewClip::Files(vec![path]))
         );
+    }
 
-        file.set_len(MAX_BYTES + 1).unwrap();
+    #[test]
+    fn copies_over_the_limit_are_logged_once_and_not_recorded() {
+        // 真正要存进库里的内容（这里是文字）仍有上限；跳过后同一份内容不再重读。
+        let pb = FakePasteboard::default();
+        pb.set_text(&"x".repeat(MAX_BYTES as usize + 1), &[]);
         let mut last = None;
         let config = ClipboardConfig::default();
         assert_eq!(
             poll(&pb, &mut last, &config, None),
             Read::Oversize {
-                kind: "files",
+                kind: "text",
                 bytes: MAX_BYTES + 1,
             }
         );

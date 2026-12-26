@@ -700,6 +700,18 @@ impl Inner {
             mode != PasteMode::Copy && paste_wanted(&crate::config::get().clipboard),
             accessibility_trusted(),
         );
+        // 历史里只有路径：原文件没了就停在这里，剪贴板不动、也不粘贴。照写的话，有的 App 什么都贴不出来，
+        // 有的贴出一段路径文字，用户不知道为什么。
+        let gone = self
+            .missing_files(id, mode)
+            .inspect_err(|err| crate::telemetry::report("clipboard.paste", err))?;
+        if !gone.missing.is_empty() {
+            crate::telemetry::clipboard_files_missing(
+                mode.event_name(),
+                gone.missing.len() == gone.total,
+            );
+            return Ok(Outcome::Show(missing_files_detail(&gone)));
+        }
         if let Some(outcome) = crate::effects::dry("paste", &format!("{id} {mode:?}")) {
             // 演练不写剪贴板，但「没权限所以不会粘贴」照样要报出来。
             return Ok(match next {
@@ -730,6 +742,27 @@ impl Inner {
         }
     }
 
+    /// 要把文件放回剪贴板时，先找出其中已经不在原处的。粘贴成路径文字不需要文件还在，不查。
+    fn missing_files(&self, id: i64, mode: PasteMode) -> Result<MissingFiles> {
+        if mode == PasteMode::PlainText {
+            return Ok(MissingFiles::default());
+        }
+        let entry = {
+            // 文件可能在很慢的网络盘上，取出条目就放锁，别卡住剪贴板采集。
+            let guard = self.store.lock().expect("clipboard store poisoned");
+            let store = guard.as_ref().context(not_ready())?;
+            store.get(id)?.with_context(|| missing(id))?
+        };
+        Ok(MissingFiles {
+            total: entry.file_paths().count(),
+            missing: entry
+                .file_paths()
+                .filter(|path| is_gone(path))
+                .map(Path::to_path_buf)
+                .collect(),
+        })
+    }
+
     /// 按 `mode` 把第 `id` 条写回系统剪贴板：原样粘贴 / 复制时连同富文本表示一起写，纯文本粘贴只写文字。
     fn write_back(&self, id: i64, mode: PasteMode) -> Result<()> {
         let (entry, image_path, formats) = {
@@ -756,11 +789,33 @@ impl Inner {
             watcher::TRANSIENT_TYPE
         };
         macos::write(&written, &image_path, &formats, marker)?;
-        if written.kind == Kind::Text {
-            crate::telemetry::clipboard_paste(mode.event_name(), &format_names(&formats));
+        match written.kind {
+            Kind::Text => {
+                crate::telemetry::clipboard_paste(mode.event_name(), &format_names(&formats));
+            }
+            Kind::Files => crate::telemetry::clipboard_paste(mode.event_name(), &["files"]),
+            Kind::Image => {}
         }
         Ok(())
     }
+}
+
+/// 一条文件记录里有几个文件、哪些已经不在原处。
+#[derive(Default)]
+struct MissingFiles {
+    total: usize,
+    missing: Vec<PathBuf>,
+}
+
+/// 路径上确实没有东西了。没权限看、读盘出错都不算：说不准的时候照常放回，不拦用户。
+/// 不跟随符号链接：复制的就是链接本身，它指向哪里、目标在不在都不影响。
+fn is_gone(path: &Path) -> bool {
+    path.symlink_metadata().is_err_and(|err| {
+        matches!(
+            err.kind(),
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+        )
+    })
 }
 
 /// 「按复制顺序合并粘贴」要粘的条目：从 `id` 这条到最新（索引新的在前），跳过图片，旧的在前。
@@ -945,6 +1000,57 @@ fn accessibility_detail() -> Detail {
             ),
             NamedAction::new(tr("取消", "Cancel"), Some("Esc"), Action::dismiss()),
         ],
+    }
+}
+
+/// 选中的文件记录里有文件已经不在原处：说明没有粘贴、剪贴板没动，列出找不到的路径。
+fn missing_files_detail(gone: &MissingFiles) -> Detail {
+    let paths = gone
+        .missing
+        .iter()
+        .map(|path| path.to_string_lossy())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (title, summary) = if gone.total == 1 {
+        (
+            tr("原文件已不在", "The Original File Is Gone").into(),
+            tr(
+                "没有粘贴，剪贴板也没有改动：这个文件已被移动、改名或删除。",
+                "Nothing was pasted and your clipboard is unchanged: the file was moved, renamed or deleted.",
+            )
+            .into(),
+        )
+    } else {
+        let (missing, total) = (gone.missing.len(), gone.total);
+        (
+            trf!(
+                "{total} 个文件里有 {missing} 个已不在",
+                "{missing} of {total} Files Are Gone"
+            ),
+            trf!(
+                "没有粘贴，剪贴板也没有改动：{total} 个文件里有 {missing} 个已被移动、改名或删除。",
+                "Nothing was pasted and your clipboard is unchanged: {missing} of {total} files were moved, renamed or deleted."
+            ),
+        )
+    };
+    Detail {
+        icon: Icon::Symbol {
+            name: "file",
+            tint: Tint::Orange,
+        },
+        title,
+        blocks: vec![
+            Block::Text(summary),
+            Block::Code(prefix_chars(&paths, present::DETAIL_CHARS).into()),
+            Block::Text(
+                tr(
+                    "剪贴板历史只记住文件的位置，不保存文件内容。找到文件后重新复制一次即可。",
+                    "Clipboard history remembers where a file is, not what’s in it. Find the file and copy it again.",
+                )
+                .into(),
+            ),
+        ],
+        ..Detail::default()
     }
 }
 
@@ -1639,6 +1745,40 @@ mod tests {
         let reloaded = provider_with(&dir, &[]);
 
         assert_eq!(file_detail(&reloaded).first(), Some(&Block::Image(path)));
+    }
+
+    #[test]
+    fn missing_originals_are_named_before_anything_is_pasted() {
+        // 历史里只有路径：原文件没了还照写剪贴板，用户贴出来的是空的或一段路径文字，不知道为什么。
+        let dir = TempDir::new("missing-files");
+        let provider = provider_with(&dir, &[]);
+        let kept = dir.0.join("kept.zip");
+        let moved = dir.0.join("moved.zip");
+        let link = dir.0.join("dangling-link");
+        std::fs::write(&kept, b"x").unwrap();
+        std::fs::write(&moved, b"x").unwrap();
+        // 复制的是链接本身：目标不在也能照样放回去。
+        std::os::unix::fs::symlink(dir.0.join("nowhere"), &link).unwrap();
+        files(&provider, &[&kept, &moved, &link].map(|path| path.to_str().unwrap()));
+        let id = provider.inner.index.read().unwrap()[0].id;
+        let missing = |mode| provider.inner.missing_files(id, mode).unwrap();
+        assert!(missing(PasteMode::Paste).missing.is_empty());
+
+        std::fs::remove_file(&moved).unwrap();
+        for mode in [PasteMode::Paste, PasteMode::Recopy, PasteMode::Copy] {
+            let gone = missing(mode);
+            assert_eq!((gone.total, gone.missing), (3, vec![moved.clone()]), "{mode:?}");
+        }
+        // 用户明确要路径文字时，文件在不在无所谓。
+        assert!(missing(PasteMode::PlainText).missing.is_empty());
+
+        let detail = missing_files_detail(&missing(PasteMode::Paste));
+        assert_eq!(detail.title, "3 个文件里有 1 个已不在");
+        assert!(
+            detail.blocks.contains(&Block::Code(moved.to_str().unwrap().into())),
+            "要列出是哪一个：{:?}",
+            detail.blocks
+        );
     }
 
     #[test]

@@ -135,6 +135,18 @@ pub struct Entry {
     pub pinned: bool,
 }
 
+impl Entry {
+    /// 文件条目的全部路径，按复制顺序；其他类型为空。
+    /// 按 `\n` 切、不用 `lines()`：后者会吞掉文件名结尾的 `\r`（自定义图标文件就叫 `Icon\r`）。
+    pub fn file_paths(&self) -> impl Iterator<Item = &Path> {
+        let content = match self.kind {
+            Kind::Files => self.content.as_str(),
+            Kind::Text | Kind::Image => "",
+        };
+        content.split_terminator('\n').map(Path::new)
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Added {
     New,

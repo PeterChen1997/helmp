@@ -6,6 +6,18 @@ All notable changes to Helmp are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+
+- Large files you copy now show up in the clipboard history. Files over 50 MB (one zip, or several files together) used to be dropped without a word, so pressing Return in the history pasted the previous item, usually text. The history only stores where files are, so their size no longer matters.
+- Picking a file from the clipboard history whose original was moved, renamed or deleted no longer pastes nothing or a bare path. Helmp says which file is gone and leaves your clipboard as it was.
+
+### 简体中文
+
+#### 修复
+
+- 复制大文件后，剪贴板历史里能找到它了。以前超过 50 MB 的文件（一个 zip，或几个文件加起来）会被悄悄丢掉，在历史里按回车贴出来的是上一条，通常是一段文字。历史里只记文件的位置，所以现在不再限制文件大小。
+- 从剪贴板历史里选文件时，如果原文件已被移动、改名或删除，不会再贴出空内容或一段路径。Helmp 会说明是哪个文件不在了，剪贴板保持原样。
+
 ## [0.4.40] - 2026-12-24
 
 ### Fixed

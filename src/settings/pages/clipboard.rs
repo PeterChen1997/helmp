@@ -115,8 +115,8 @@ impl SettingsView {
                         widgets::label_with_help(
                             tr("保留时长", "Keep history for"),
                             tr(
-                                "历史内容超过 50 MB 时，从三天前最旧的未置顶条目开始清理。单次复制超过 50 MB 只记日志。",
-                                "When saved content exceeds 50 MB, the oldest unpinned items over three days old are removed first. Copies over 50 MB are logged only.",
+                                "历史内容超过 50 MB 时，从三天前最旧的未置顶条目开始清理。单次复制的文字或图片超过 50 MB 只记日志。",
+                                "When saved content exceeds 50 MB, the oldest unpinned items over three days old are removed first. Text or images over 50 MB are logged only.",
                             ),
                             pal,
                         ),

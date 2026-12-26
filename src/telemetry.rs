@@ -327,8 +327,8 @@ pub fn login_item_inactive(status: &'static str) {
     track("login_item_inactive", json!({ "status": status }));
 }
 
-/// 从剪贴板历史写回一条文本：`mode` 为 `paste` / `copy` / `plain_text`，`formats` 是一起写回的富文本种类
-/// （来自固定表的短名，如 `rtf+html`；没有为 `plain`）。只发这两个枚举，不发内容。
+/// 从剪贴板历史写回一条文本或文件：`mode` 为 `paste` / `copy` / `plain_text`，`formats` 是一起写回的富文本种类
+/// （来自固定表的短名，如 `rtf+html`；没有为 `plain`），文件固定为 `files`。只发这两个枚举，不发内容和路径。
 pub fn clipboard_paste(mode: &'static str, formats: &[&'static str]) {
     let formats = if formats.is_empty() {
         "plain".to_string()
@@ -339,6 +339,13 @@ pub fn clipboard_paste(mode: &'static str, formats: &[&'static str]) {
         "clipboard_paste",
         json!({ "mode": mode, "formats": formats }),
     );
+}
+
+/// 从剪贴板历史取文件时原文件已经不在（移动、改名或删除），没有写剪贴板：这是使用中的正常情况，
+/// 只记 breadcrumb 和 Umami `clipboard_files_missing`。只带操作方式和是不是全部都不在，不带文件名、路径和个数。
+pub fn clipboard_files_missing(mode: &'static str, all: bool) {
+    breadcrumb("clipboard.files_missing", format!("mode={mode} all={all}"));
+    track("clipboard_files_missing", json!({ "mode": mode, "all": all }));
 }
 
 /// 从插件中心或自定义插件源装好 / 更新了一个插件：只发源的类型和是否更新，不发插件 id 和地址。

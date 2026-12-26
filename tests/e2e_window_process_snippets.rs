@@ -419,6 +419,40 @@ fn gui_line<'a>(out: &'a str, prefix: &str) -> &'a str {
         .unwrap_or_else(|| panic!("没有 {prefix:?}：\n{out}"))
 }
 
+#[test]
+fn clipboard_files_paste_as_files_or_say_the_original_is_gone() {
+    // 历史里的文件只存路径（老版本的库也是这样存的，升级后照常能用）：文件都在就按文件粘贴；
+    // 移走一个就不能悄悄少贴、或贴成一段路径文字，要说清是哪个没了，复制和粘贴都一样。
+    let h = Helmp::new().env("HELMP_ACCESSIBILITY_TRUSTED", "1");
+    let kept = h.root.join("backup.zip");
+    let moved = h.root.join("notes.zip");
+    std::fs::write(&kept, "x").unwrap();
+    std::fs::write(&moved, "x").unwrap();
+    let content = format!("{}\n{}", kept.display(), moved.display());
+    seed_clipboard(&h, &[(&content, now_ms())]);
+    rusqlite::Connection::open(h.data_file("clipboard.sqlite"))
+        .unwrap()
+        .execute("UPDATE clips SET kind = 'files'", [])
+        .unwrap();
+
+    let row = h.find("cb ", |r| r.id == "clipboard:1");
+    assert_eq!(row.title, "backup.zip and 1 more");
+    assert!(row.subtitle.ends_with("2 files"), "{}", row.subtitle);
+    assert_eq!(h.run("clipboard:1", "cb ", &[]).trim(), "[dry-run] paste 1 Paste");
+
+    std::fs::remove_file(&moved).unwrap();
+    for args in [&[][..], &["--action", "Copy"][..]] {
+        let out = h.run("clipboard:1", "cb ", args);
+        assert!(out.contains("1 of 2 files were moved, renamed or deleted"), "{out}");
+        assert!(out.contains("notes.zip") && !out.contains("backup.zip"), "{out}");
+        assert!(!out.contains("[dry-run]"), "不能再往下写剪贴板：{out}");
+    }
+    assert_eq!(
+        h.run("clipboard:1", "cb ", &["--action", "Paste as Plain Text"]).trim(),
+        "[dry-run] paste 1 PlainText"
+    );
+}
+
 /// 剪贴板的图形自检环境：三条历史（最旧的那条置顶），按剪贴板快捷键进入，再依次执行 `keys`。
 fn clipboard_gui(keys: &str) -> String {
     let h = Helmp::new().config(|config| config["extensions"]["translate"]["enabled"] = json!(false));

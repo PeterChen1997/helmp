@@ -53,18 +53,7 @@ impl Pasteboard for SystemPasteboard {
     }
 
     fn file_paths(&self) -> Vec<PathBuf> {
-        autoreleasepool(|_| {
-            let Some(items) = pasteboard().pasteboardItems() else {
-                return Vec::new();
-            };
-            items
-                .iter()
-                .filter_map(|item| item.stringForType(file_url_type()))
-                .filter_map(|url| NSURL::URLWithString(&url))
-                .filter_map(|url| url.path())
-                .map(|path| PathBuf::from(path.to_string()))
-                .collect()
-        })
+        autoreleasepool(|_| file_paths_on(&pasteboard()))
     }
 
     fn text(&self) -> Option<String> {
@@ -113,6 +102,19 @@ impl Pasteboard for SystemPasteboard {
             })
         })
     }
+}
+
+fn file_paths_on(pasteboard: &NSPasteboard) -> Vec<PathBuf> {
+    let Some(items) = pasteboard.pasteboardItems() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .filter_map(|item| item.stringForType(file_url_type()))
+        .filter_map(|url| NSURL::URLWithString(&url))
+        .filter_map(|url| url.path())
+        .map(|path| PathBuf::from(path.to_string()))
+        .collect()
 }
 
 fn pixels(value: isize) -> u32 {
@@ -182,10 +184,10 @@ fn write_to(
         )),
         (Kind::Files, _) => {
             let urls: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = entry
-                .content
-                .lines()
+                .file_paths()
                 .map(|path| {
-                    ProtocolObject::from_retained(NSURL::fileURLWithPath(&NSString::from_str(path)))
+                    let path = NSString::from_str(&path.to_string_lossy());
+                    ProtocolObject::from_retained(NSURL::fileURLWithPath(&path))
                 })
                 .collect();
             ensure!(
@@ -544,6 +546,61 @@ mod tests {
                 Some("Bold".into())
             );
             board.clearContents();
+        });
+    }
+
+    #[test]
+    fn copied_files_survive_history_and_come_back_as_files() {
+        // 用户的原始反馈：复制 zip，从历史里取出来只剩文字。走真的 NSPasteboard（私有命名的，不碰系统剪贴板）：
+        // 采集 → 入库 → 重新打开库 → 写回，另一头必须读到同样的几个文件，而且没有可以被当成文字粘贴的内容。
+        use crate::providers::clipboard::store::{NewClip, Store, tests::TempDir};
+        let dir = TempDir::new("files-roundtrip");
+        let paths: Vec<PathBuf> = ["backup.zip", "报告 终稿 #1.pdf", "Icon\r"]
+            .iter()
+            .map(|name| dir.0.join(name))
+            .collect();
+        for path in &paths {
+            std::fs::write(path, b"x").unwrap();
+        }
+        let folder = dir.0.join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        let paths: Vec<PathBuf> = paths.into_iter().chain([folder]).collect();
+
+        autoreleasepool(|_| {
+            let board = |label: &str| {
+                let name = format!("helmp-files-{label}-{}", std::process::id());
+                NSPasteboard::pasteboardWithName(&NSString::from_str(&name))
+            };
+            // 访达那一侧：每个文件一项。
+            let finder = board("finder");
+            finder.clearContents();
+            let urls: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = paths
+                .iter()
+                .map(|path| {
+                    let path = NSString::from_str(path.to_str().unwrap());
+                    ProtocolObject::from_retained(NSURL::fileURLWithPath(&path))
+                })
+                .collect();
+            assert!(finder.writeObjects(&NSArray::from_retained_slice(&urls)));
+            let copied = file_paths_on(&finder);
+            assert_eq!(copied, paths);
+
+            let id = {
+                let mut store = Store::open(&dir.0).unwrap();
+                store.add(NewClip::Files(copied), None, 1).unwrap().0.id
+            };
+            let entry = Store::open(&dir.0).unwrap().get(id).unwrap().unwrap();
+            assert_eq!(entry.kind, Kind::Files);
+
+            let restored = board("restored");
+            for marker in [TRANSIENT_TYPE, REPLAYED_TYPE] {
+                write_to(&restored, &entry, Path::new(""), &[], marker).unwrap();
+                assert_eq!(file_paths_on(&restored), paths, "{marker}");
+                assert!(restored.stringForType(string_type()).is_none());
+                assert!(restored.dataForType(&NSString::from_str(marker)).is_some());
+            }
+            finder.clearContents();
+            restored.clearContents();
         });
     }
 

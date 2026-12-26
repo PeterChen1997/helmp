@@ -52,7 +52,9 @@ NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
     let cmd = event.modifierFlags.contains(.command)
     write("key code=\(event.keyCode) cmd=\(cmd) key_window=\(NSApp.keyWindow != nil)")
     if cmd && event.keyCode == 9 {
-        write("pasted \(board.string(forType: .string) ?? "<none>")")
+        let files = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        write(files.isEmpty ? "pasted \(board.string(forType: .string) ?? "<none>")"
+                            : "pasted files \(files.map(\.path).joined(separator: "|"))")
         return nil
     }
     return event
@@ -83,8 +85,15 @@ INSERT INTO clips (id, kind, content, hash, copied_at, seq) VALUES (2, 'text', '
 INSERT INTO clips (id, kind, content, hash, copied_at, seq) VALUES (3, 'text', 'paste-check $$', 'h3', $((now - 1000)), 3);
 SQL
 
+# 文件条目：最近一条是两个真实存在的文件，粘贴出来必须是这两个文件，不是文字。
+echo zip > "$work/backup.zip"
+echo pdf > "$work/报告 终稿.pdf"
+cp "$work/fixture.sqlite" "$work/files.sqlite"
+sqlite3 "$work/files.sqlite" "INSERT INTO clips (id, kind, content, hash, copied_at, seq) VALUES (4, 'files', '$work/backup.zip' || char(10) || '$work/报告 终稿.pdf', 'h4', $now, 4);"
+
 failed=0
 trial=0
+fixture="$work/fixture.sqlite"
 check() { # 名字 copy 或 paste 期望文字 额外的 --env 参数……
   local name="$1" mode="$2" expect="$3"; shift 3
   trial=$((trial + 1))
@@ -92,7 +101,7 @@ check() { # 名字 copy 或 paste 期望文字 额外的 --env 参数……
   local data="$work/d-$trial"
   mkdir -p "$data"
   cp "$work/config.json" "$data/config.json"
-  cp "$work/fixture.sqlite" "$data/clipboard.sqlite"
+  cp "$fixture" "$data/clipboard.sqlite"
   # 每次都重新启动 PasteTarget，等它真的成为前台再启动 Helmp（重新激活一个已在运行的 App 可能迟到，
   # 迟到的激活会在面板开着时抢走焦点，面板随之收起）。
   osascript -e 'tell application id "dev.helmp.paste-target" to quit' >/dev/null 2>&1 || true
@@ -128,4 +137,6 @@ check "回车" paste "paste-check $$" --env "HELMP_SELF_TEST_EXEC=cb "
 check "双击" paste "older clip" --env HELMP_SELF_TEST_HOTKEY=clipboard --env HELMP_SELF_TEST_KEYS=dclick:200,244
 check "双击只复制" copy "older clip" --env HELMP_SELF_TEST_HOTKEY=clipboard \
   --env HELMP_SELF_TEST_KEYS=dclick:200,244 --env HELMP_CLIPBOARD_AUTOPASTE=0
+fixture="$work/files.sqlite"
+check "文件回车" paste "files $work/backup.zip|$work/报告 终稿.pdf" --env "HELMP_SELF_TEST_EXEC=cb "
 exit "$failed"
